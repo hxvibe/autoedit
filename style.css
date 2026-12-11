@@ -156,10 +156,20 @@ input[type=range]#scrub { width: 100%; margin-top: var(--space-3); accent-color:
 footer { text-align: center; color: var(--muted); font-size: 13px; padding: var(--space-3) 16px var(--space-6); }
 footer a { color: var(--text); }
 
-@media (max-width: 420px) {
+@media (max-width: 480px) {
   .card { padding: 16px; }
-  .media-item { grid-template-columns: 52px 1fr auto; gap: 10px; }
-  .media-item .thumb { width: 52px; height: 52px; }
+  .ic { width: 18px; height: 18px; }
+  .drop { min-height: 48px; padding: 10px 12px; font-size: 14px; gap: 8px; }
+  .drop .ic { width: 18px; height: 18px; }
+  .btn { min-height: 44px; font-size: 14px; padding: 0 14px; }
+  .media-item { grid-template-columns: 48px 1fr; gap: 10px; padding: 8px; }
+  .media-item .thumb { width: 48px; height: 48px; }
+  /* 위·아래·삭제 버튼은 아래 한 줄로 */
+  .media-item .ctrls { grid-column: 1 / -1; flex-direction: row; justify-content: flex-end; gap: 8px; }
+  .icon-btn { width: 40px; height: 36px; border-radius: 8px; }
+  .icon-btn .ic { width: 16px; height: 16px; }
+  .num { width: 24px; height: 24px; font-size: 13px; }
+  .card h2 { font-size: 17px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; }

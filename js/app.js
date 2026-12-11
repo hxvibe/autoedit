@@ -1,5 +1,5 @@
-import { TEMPLATE, FPS, frameInfo, totalFrames } from './template.js';
-import { exportFast, exportFallback, canFastExport, buildEditAudio, prepareFrame, makeRenderer } from './engine.js';
+import { TEMPLATE, FPS, frameInfo, totalFrames } from './template.js?v=5';
+import { exportFast, exportFallback, exportPlan, buildEditAudio, prepareFrame, makeRenderer } from './engine.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 const state = {
@@ -28,7 +28,7 @@ function media() {
 }
 
 // ---------- 화면 표시 도우미 ----------
-const ICON = (id) => `<svg class="ic" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const ICON = (id) => `<svg class="ic" width="18" height="18" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 function setInfo(el, kind, text) {
   el.className = el.id === 'musicInfo' ? `info ${kind || ''}` : `hint info ${kind || ''}`;
   el.innerHTML = (kind === 'ok' ? ICON('check') : kind === 'warn' ? ICON('alert') : '') + `<span>${escapeHtml(text)}</span>`;
@@ -359,6 +359,9 @@ document.querySelectorAll('.drop[data-drop]').forEach((zone) => {
 // ---------- 내보내기 ----------
 async function run(quality, isPreview) {
   if (state.busy) return;
+  // 버튼을 누른 순간에 소리 재생 허락을 받아 둠 (아이폰 사파리)
+  const ac = getAC();
+  if (ac.state !== 'running') ac.resume().catch(() => {});
   state.busy = true;
   refresh();
   const { w, h } = outSize(quality);
@@ -381,13 +384,16 @@ async function run(quality, isPreview) {
     const audio = buildEditAudio(state.audio, conf);
     const args = { media: media(), cfg: conf, audio, width: w, height: h, opts: o, onProgress };
     let out;
-    if (await canFastExport(w, h)) out = await exportFast(args);
+    const plan = await exportPlan(w, h);
+    if (plan.mode === 'fast') out = await exportFast(args);
     else {
-      setStatus('이 브라우저는 빠른 내보내기를 지원하지 않아서, 그려 둔 뒤 실시간으로 녹화해요. 끝날 때까지 화면을 켜 두세요.');
-      out = await exportFallback({ ...args, displayCanvas: pc });
+      setStatus('이 브라우저에서는 그려 둔 뒤 음악과 함께 실시간으로 녹화해요. 끝날 때까지 화면을 켜 두세요.');
+      out = await exportFallback({ ...args, displayCanvas: pc, audioContext: ac });
     }
     showResult(out, isPreview);
-    setStatus('');
+    setStatus(out.audioCodec && out.audioCodec !== 'aac'
+      ? '이 브라우저는 AAC 오디오를 만들지 못해서 Opus 오디오로 저장했어요. 아이폰 사진 앱 등 일부 앱에서는 소리가 안 날 수 있어요. 그럴 땐 PC나 안드로이드의 Chrome에서 만들어 보세요.'
+      : '');
   } catch (err) {
     console.error(err);
     setStatus('영상을 만드는 중 문제가 생겼어요: ' + (err?.message || err));

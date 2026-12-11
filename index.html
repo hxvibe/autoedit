@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
   <!-- 아이콘 (Lucide 스타일, 2px 선) -->
@@ -36,11 +36,11 @@
 
   <header class="top">
     <div class="brand">
-      <span class="logo" aria-hidden="true"><svg><use href="#i-play"/></svg></span>
+      <span class="logo" aria-hidden="true"><svg width="16" height="16"><use href="#i-play"/></svg></span>
       <h1>autoedit</h1>
     </div>
     <p class="sub">영상을 넣으면 <b>Raya style edit</b>으로 자동 편집해요. 참고 에딧 2개를 프레임 단위로 분석한 템플릿이에요.</p>
-    <p class="note"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>모든 처리는 내 기기 안에서 해요. 파일은 어디에도 올라가지 않아요.</p>
+    <p class="note"><svg class="ic" width="20" height="20" aria-hidden="true"><use href="#i-check"/></svg>모든 처리는 내 기기 안에서 해요. 파일은 어디에도 올라가지 않아요.</p>
   </header>
 
   <main>
@@ -50,7 +50,7 @@
       <div class="row">
         <label class="drop drop-sm">
           <input type="file" id="musicInput" accept="audio/*,.mp3,.m4a,.wav,.aac" class="sr-only">
-          <svg class="ic" aria-hidden="true"><use href="#i-music"/></svg>
+          <svg class="ic" width="20" height="20" aria-hidden="true"><use href="#i-music"/></svg>
           <span>다른 음원으로 바꾸기 <small>(선택)</small></span>
         </label>
         <button class="btn ghost hidden" id="resetMusicBtn" type="button">기본 음원으로</button>
@@ -71,7 +71,7 @@
         <div id="introCard"></div>
         <label class="drop" data-drop="intro">
           <input type="file" id="introInput" accept="image/*,video/*" class="sr-only">
-          <svg class="ic" aria-hidden="true"><use href="#i-upload"/></svg>
+          <svg class="ic" width="20" height="20" aria-hidden="true"><use href="#i-upload"/></svg>
           <span>인트로 영상 선택 <small>또는 여기로 끌어다 놓기</small></span>
         </label>
       </div>
@@ -80,7 +80,7 @@
         <div id="dropCard"></div>
         <label class="drop" data-drop="drop">
           <input type="file" id="dropInput" accept="image/*,video/*" class="sr-only">
-          <svg class="ic" aria-hidden="true"><use href="#i-upload"/></svg>
+          <svg class="ic" width="20" height="20" aria-hidden="true"><use href="#i-upload"/></svg>
           <span>드롭 컷 선택 <small>또는 여기로 끌어다 놓기</small></span>
         </label>
       </div>
@@ -99,12 +99,12 @@
       <p class="hint">드롭 뒤 8박자 구간에 들어갈 컷이에요. 이 구간이 <b>똑같이 두 번</b> 반복돼요. 5개보다 적으면 돌려가며 쓰고, 영상을 넣으면 되감기·왕복 재생까지 들어가요.</p>
       <label class="drop" data-drop="cuts">
         <input type="file" id="cutsInput" accept="image/*,video/*" multiple class="sr-only">
-        <svg class="ic" aria-hidden="true"><use href="#i-film"/></svg>
+        <svg class="ic" width="20" height="20" aria-hidden="true"><use href="#i-film"/></svg>
         <span>컷 추가 <small>여러 개 선택 또는 끌어다 놓기</small></span>
       </label>
       <div class="row">
-        <button class="btn ghost" id="shuffleBtn" type="button"><svg class="ic" aria-hidden="true"><use href="#i-shuffle"/></svg>순서 섞기</button>
-        <button class="btn ghost" id="clearBtn" type="button"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>모두 지우기</button>
+        <button class="btn ghost" id="shuffleBtn" type="button"><svg class="ic" width="20" height="20" aria-hidden="true"><use href="#i-shuffle"/></svg>순서 섞기</button>
+        <button class="btn ghost" id="clearBtn" type="button"><svg class="ic" width="20" height="20" aria-hidden="true"><use href="#i-trash"/></svg>모두 지우기</button>
         <span id="cutsCount" class="muted" aria-live="polite"></span>
       </div>
       <ol id="cutsList" class="media-list"></ol>
@@ -144,10 +144,11 @@
       <label class="sr-only" for="scrub">미리볼 시점</label>
       <input type="range" id="scrub" min="0" max="741" step="1" value="30">
       <div class="time"><span id="timeLabel">0:01.00</span><span id="segLabel" class="seg"></span></div>
+      <p class="hint">이 화면은 정지 화면이라 소리가 없어요. 소리는 미리보기와 완성 영상에서 나와요.</p>
       <p id="readyHint" class="hint" aria-live="polite"></p>
       <div class="row actions">
-        <button id="previewBtn" type="button" class="btn ghost"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>미리보기 (저화질)</button>
-        <button id="makeBtn" type="button" class="btn primary"><svg class="ic" aria-hidden="true"><use href="#i-sparkle"/></svg>영상 만들기</button>
+        <button id="previewBtn" type="button" class="btn ghost"><svg class="ic" width="20" height="20" aria-hidden="true"><use href="#i-play"/></svg>미리보기 (저화질)</button>
+        <button id="makeBtn" type="button" class="btn primary"><svg class="ic" width="20" height="20" aria-hidden="true"><use href="#i-sparkle"/></svg>영상 만들기</button>
       </div>
       <div id="progressWrap" class="hidden">
         <div class="bar" role="progressbar" aria-label="영상 만드는 진행률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressRole"><div id="progressBar"></div></div>
@@ -160,8 +161,8 @@
       <h2 id="resultTitle" tabindex="-1">완성!</h2>
       <video id="resultVideo" controls playsinline></video>
       <div class="row actions">
-        <a id="downloadLink" class="btn primary" download="raya-edit.mp4"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>다운로드</a>
-        <button id="shareBtn" type="button" class="btn ghost hidden"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg>공유 / 사진에 저장</button>
+        <a id="downloadLink" class="btn primary" download="raya-edit.mp4"><svg class="ic" width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>다운로드</a>
+        <button id="shareBtn" type="button" class="btn ghost hidden"><svg class="ic" width="20" height="20" aria-hidden="true"><use href="#i-share"/></svg>공유 / 사진에 저장</button>
       </div>
     </section>
   </main>
@@ -171,7 +172,7 @@
     Chrome · Edge · Safari 최신 버전 권장
   </footer>
 
-  <script src="vendor/mp4-muxer.js"></script>
-  <script type="module" src="js/app.js"></script>
+  <script src="vendor/mp4-muxer.js?v=5"></script>
+  <script type="module" src="js/app.js?v=5"></script>
 </body>
 </html>

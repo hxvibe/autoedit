@@ -1,5 +1,5 @@
-import { TEMPLATE, FPS, frameInfo, totalFrames, slotNeeds } from './template.js';
-import { Renderer } from './render.js';
+import { TEMPLATE, FPS, frameInfo, totalFrames, slotNeeds } from './template.js?v=5';
+import { Renderer } from './render.js?v=5';
 
 // ---------- 소스 프레임 ----------
 function pingpong(t, start, dur) {
@@ -212,10 +212,20 @@ function resample(chans, fromSr, toSr) {
   });
 }
 
-export async function canFastExport(width, height) {
+// 어떤 방식으로 만들지: AAC 오디오를 최우선 (Opus 오디오는 아이폰 등에서 소리가 안 날 수 있음)
+export async function exportPlan(width, height) {
   const v = await pickVideoConfig(width, height);
   const a = await pickAudioConfig(48000);
-  return !!(v && a && window.Mp4Muxer);
+  const fast = !!(v && a && window.Mp4Muxer);
+  const recAac = !!(window.MediaRecorder && ['video/mp4;codecs=avc1,mp4a', 'video/mp4;codecs="avc1,mp4a.40.2"'].some((t) => MediaRecorder.isTypeSupported(t)));
+  if (fast && a.mux === 'aac') return { mode: 'fast', audio: 'aac' };
+  if (recAac) return { mode: 'fallback', audio: 'aac' };
+  if (fast) return { mode: 'fast', audio: a.mux };
+  return { mode: 'fallback', audio: 'unknown' };
+}
+
+export async function canFastExport(width, height) {
+  return (await exportPlan(width, height)).mode === 'fast';
 }
 
 export function makeRenderer(canvas, opts, cfg) {
@@ -285,11 +295,11 @@ export async function exportFast({ media, cfg, audio, width, height, opts, onPro
   if (encErr) throw encErr;
   muxer.finalize();
   onProgress?.(1, canvas);
-  return { blob: new Blob([muxer.target.buffer], { type: 'video/mp4' }), ext: 'mp4' };
+  return { blob: new Blob([muxer.target.buffer], { type: 'video/mp4' }), ext: 'mp4', audioCodec: aSel.mux };
 }
 
 // 구형 브라우저용: 프레임을 먼저 전부 그려 두고(JPEG), 음악과 함께 실시간 재생하며 녹화
-export async function exportFallback({ media, cfg, audio, width, height, opts, onProgress, displayCanvas }) {
+export async function exportFallback({ media, cfg, audio, width, height, opts, onProgress, displayCanvas, audioContext }) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -310,7 +320,8 @@ export async function exportFallback({ media, cfg, audio, width, height, opts, o
   out.width = width;
   out.height = height;
   const octx = out.getContext('2d');
-  const ac = new (window.AudioContext || window.webkitAudioContext)();
+  const ac = audioContext || new (window.AudioContext || window.webkitAudioContext)();
+  if (ac.state !== 'running') await ac.resume();
   const src = ac.createBufferSource();
   src.buffer = toAudioBuffer(ac, audio);
   const dest = ac.createMediaStreamDestination();
@@ -345,7 +356,8 @@ export async function exportFallback({ media, cfg, audio, width, height, opts, o
     requestAnimationFrame(loop);
   });
   await new Promise((r) => { rec.onstop = r; rec.stop(); });
-  ac.close();
+  src.disconnect();
+  if (!audioContext) ac.close();
   const type = rec.mimeType || mime || 'video/webm';
-  return { blob: new Blob(chunks, { type }), ext: type.includes('mp4') ? 'mp4' : 'webm' };
+  return { blob: new Blob(chunks, { type }), ext: type.includes('mp4') ? 'mp4' : 'webm', audioCodec: type.includes('mp4') ? 'aac' : 'opus' };
 }
