@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>autoedit · RAYA 스타일 자동 편집</title>
+  <meta name="description" content="사진과 영상을 넣으면 RAYA (Slowed) 박자에 맞춘 에딧 영상으로 자동 편집해 주는 사이트">
+  <meta name="theme-color" content="#0b0b0f">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎬</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>autoedit</h1>
+    <p class="sub">사진·영상을 넣으면 <b>RAYA</b> 박자에 맞춰 자동으로 에딧 영상을 만들어요.<br>모든 처리는 내 기기 안에서 이루어지고, 파일은 어디에도 올라가지 않아요.</p>
+  </header>
+
+  <main>
+    <section class="card" id="step-music">
+      <h2><span class="num">1</span>음악 넣기</h2>
+      <label class="pick">
+        <input type="file" id="musicInput" accept="audio/*,.mp3,.m4a,.wav,.aac">
+        <span>🎵 RAYA (Slowed) 음원 파일 선택</span>
+      </label>
+      <div id="musicInfo" class="muted">아직 음악이 없어요. 박자는 RAYA (Slowed) 1:48 버전에 맞춰져 있어요.</div>
+      <div id="musicOpts" class="row hidden">
+        <label class="field">시작 지점(초)
+          <input type="number" id="offsetInput" step="0.01" min="0" value="83.64">
+        </label>
+        <button class="ghost" id="listenBtn" type="button">▶ 이 구간 들어보기</button>
+      </div>
+      <p id="offsetHint" class="hint hidden"></p>
+    </section>
+
+    <section class="card" id="step-media">
+      <h2><span class="num">2</span>사진·영상 넣기</h2>
+      <label class="pick">
+        <input type="file" id="mediaInput" accept="image/*,video/*" multiple>
+        <span>🖼 사진·영상 추가 (여러 개 선택 가능)</span>
+      </label>
+      <p class="hint">10개를 넣으면 장면마다 다른 컷이 들어가요. 11~15개면 후반부 반복 장면도 새 컷으로 바뀌고, 10개보다 적으면 돌려가며 써요. 영상 클립을 쓰면 인물이 실제로 움직여서 원본 에딧에 더 가까워져요.</p>
+      <div class="row">
+        <button class="ghost small" id="shuffleBtn" type="button">🔀 순서 섞기</button>
+        <button class="ghost small" id="clearBtn" type="button">모두 지우기</button>
+        <span id="mediaCount" class="muted"></span>
+      </div>
+      <ol id="mediaList" class="media-list"></ol>
+    </section>
+
+    <section class="card" id="step-opts">
+      <h2><span class="num">3</span>설정</h2>
+      <label class="field">자막
+        <input type="text" id="textInput" value="THE GOAT:" maxlength="40">
+      </label>
+      <label class="check"><input type="checkbox" id="showText" checked> 자막 넣기 (드롭 직후 흩어지며 사라져요)</label>
+      <div class="row">
+        <label class="field">비율
+          <select id="aspectSelect">
+            <option value="1:1">1:1 정사각형 (원본 에딧과 같음)</option>
+            <option value="9:16">9:16 세로 (릴스·쇼츠·틱톡)</option>
+          </select>
+        </label>
+        <label class="field">화질
+          <select id="qualitySelect">
+            <option value="720">720p (빠름)</option>
+            <option value="1080">1080p (고화질)</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <section class="card" id="step-make">
+      <h2><span class="num">4</span>미리보기 · 만들기</h2>
+      <div class="stage"><canvas id="preview" width="540" height="540"></canvas></div>
+      <input type="range" id="scrub" min="0" max="24.93" step="0.0333" value="1">
+      <div class="time"><span id="timeLabel">0:01.00</span><span id="segLabel" class="muted"></span></div>
+      <div class="row">
+        <button id="playBtn" type="button" class="ghost">▶ 미리보기</button>
+        <button id="makeBtn" type="button" class="primary">영상 만들기</button>
+      </div>
+      <div id="progressWrap" class="hidden">
+        <div class="bar"><div id="progressBar"></div></div>
+        <div id="progressText" class="muted"></div>
+      </div>
+      <p id="status" class="hint"></p>
+    </section>
+
+    <section class="card hidden" id="result">
+      <h2>완성!</h2>
+      <video id="resultVideo" controls playsinline></video>
+      <div class="row">
+        <a id="downloadLink" class="primary btn" download="raya-edit.mp4">⬇ 다운로드</a>
+        <button id="shareBtn" type="button" class="ghost hidden">공유 / 사진에 저장</button>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    음악과 사진·영상은 직접 가진 파일을 사용하세요. 이 사이트는 음원을 제공하지 않아요.<br>
+    Chrome · Edge · Safari 최신 버전 권장
+  </footer>
+
+  <script src="vendor/mp4-muxer.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
