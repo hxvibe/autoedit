@@ -1,5 +1,5 @@
-import { TEMPLATE, FPS, frameInfo, totalFrames } from './template.js?v=8';
-import { exportFast, exportFallback, exportPlan, checkAudio, buildEditAudio, prepareFrame, makeRenderer } from './engine.js?v=8';
+import { TEMPLATE, FPS, frameInfo, totalFrames } from './template.js?v=9';
+import { exportFast, exportFallback, exportPlan, checkAudio, buildEditAudio, prepareFrame, makeRenderer } from './engine.js?v=9';
 
 const $ = (id) => document.getElementById(id);
 const state = {
@@ -8,6 +8,7 @@ const state = {
   cuts: [], // 메인 컷
   audio: null, // { buffer, mode: builtin|song|other, offset }
   busy: false,
+  sfx: null, // 드롭 효과음 { buffer, name }
 };
 let nextId = 1;
 let audioCtx = null;
@@ -18,7 +19,8 @@ function cfg() {
   let sec = parseFloat($('introLen').value);
   if (!Number.isFinite(sec)) sec = TEMPLATE.introDefault / FPS;
   const frames = Math.round(Math.min(TEMPLATE.introMax, Math.max(TEMPLATE.introMin, sec * FPS)));
-  return { introFrames: frames, hasDrop: !!state.drop, dropFx: $('dropFx').checked, muffle: $('muffle').checked };
+  const sfx = state.sfx ? { buffer: state.sfx.buffer, gain: (parseFloat($('sfxVol').value) || 0) / 100, offset: parseFloat($('sfxOffset').value) || 0 } : null;
+  return { introFrames: frames, hasDrop: !!state.drop, dropFx: $('dropFx').checked, muffle: $('muffle').checked, sfx };
 }
 function opts() {
   return { caption: $('textInput').value, captionMode: $('captionMode').value, showCaption: $('showText').checked, flicker: $('flicker').checked };
@@ -267,7 +269,7 @@ $('shuffleBtn').addEventListener('click', () => {
 $('clearBtn').addEventListener('click', () => { state.cuts = []; renderCards(); refresh(); });
 
 // ---------- 미리보기 ----------
-['textInput', 'showText', 'captionMode', 'aspectSelect', 'qualitySelect', 'introLen', 'dropFx', 'flicker', 'muffle'].forEach((id) => $(id).addEventListener('input', refresh));
+['textInput', 'showText', 'captionMode', 'aspectSelect', 'qualitySelect', 'introLen', 'dropFx', 'flicker', 'muffle', 'sfxVol', 'sfxOffset'].forEach((id) => $(id).addEventListener('input', refresh));
 
 function outSize(q) {
   return $('aspectSelect').value === '9:16' ? { w: q, h: Math.round((q * 16) / 9 / 2) * 2 } : { w: q, h: q };
@@ -347,7 +349,10 @@ document.querySelectorAll('.drop[data-drop]').forEach((zone) => {
   ['dragleave', 'drop'].forEach((ev) => zone.addEventListener(ev, () => zone.classList.remove('over')));
   zone.addEventListener('drop', (e) => {
     e.preventDefault();
-    const files = [...(e.dataTransfer?.files || [])].filter((f) => /^(image|video)\//.test(f.type) || /\.(mp4|mov|m4v|webm|jpe?g|png|webp|gif)$/i.test(f.name));
+    const audioZone = input.accept.includes('audio');
+    const files = [...(e.dataTransfer?.files || [])].filter((f) => (audioZone
+      ? /^audio\//.test(f.type) || /\.(mp3|m4a|wav|aac|ogg)$/i.test(f.name)
+      : /^(image|video)\//.test(f.type) || /\.(mp4|mov|m4v|webm|jpe?g|png|webp|gif)$/i.test(f.name)));
     if (!files.length) return;
     const dt = new DataTransfer();
     (input.multiple ? files : files.slice(0, 1)).forEach((f) => dt.items.add(f));
@@ -448,6 +453,63 @@ function fmt(t, cs = false) {
   return cs ? `${m}:${s.toFixed(2).padStart(5, '0')}` : `${m}:${String(Math.floor(s)).padStart(2, '0')}`;
 }
 function escapeHtml(s) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// ---------- 드롭 효과음 ----------
+function renderSfx() {
+  const card = $('sfxCard');
+  card.innerHTML = '';
+  const has = !!state.sfx;
+  $('sfxOpts').classList.toggle('hidden', !has);
+  $('sfxOffsetHelp').classList.toggle('hidden', !has);
+  const zone = document.querySelector('.drop[data-drop=sfx]');
+  zone.querySelector('span').innerHTML = has ? '다른 효과음으로 바꾸기' : '효과음 파일 선택 <small>(mp3·wav·m4a)</small>';
+  if (!has) return;
+  const div = document.createElement('div');
+  div.className = 'media-item sfx-item';
+  div.innerHTML = `<span class="sfx-icon" aria-hidden="true">${ICON('music')}</span>
+    <div class="meta"><div class="slot">드롭 효과음</div><div class="name">${escapeHtml(state.sfx.name)}<span class="badge">${state.sfx.buffer.duration.toFixed(1)}초</span></div></div>
+    <div class="ctrls"><button type="button" class="icon-btn del" aria-label="드롭 효과음 삭제">${ICON('x')}</button></div>`;
+  div.querySelector('button').addEventListener('click', () => { state.sfx = null; renderSfx(); refresh(); });
+  card.appendChild(div);
+}
+
+$('sfxInput').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const buffer = await getAC().decodeAudioData(await file.arrayBuffer());
+    if (buffer.duration > 10) setStatus('효과음이 10초보다 길어요. 앞 10초만 써요.');
+    else setStatus('');
+    state.sfx = { buffer, name: file.name };
+  } catch (err) {
+    console.error(err);
+    setStatus('이 효과음 파일을 읽을 수 없어요. mp3나 wav 파일로 다시 시도해 주세요.');
+  }
+  renderSfx();
+  refresh();
+});
+$('sfxVol').addEventListener('input', () => { $('sfxVolLabel').textContent = `${$('sfxVol').value}%`; });
+
+let dropPlayer = null;
+$('dropListenBtn').addEventListener('click', () => {
+  if (!state.audio) return;
+  const ac = getAC();
+  ac.resume();
+  if (dropPlayer) { try { dropPlayer.stop(); } catch (e) {} dropPlayer = null; return; }
+  const conf = cfg();
+  const audio = buildEditAudio(state.audio, conf);
+  const buf = ac.createBuffer(2, audio.frames, audio.sampleRate);
+  buf.copyToChannel(audio.chans[0], 0);
+  buf.copyToChannel(audio.chans[1], 1);
+  const src = ac.createBufferSource();
+  src.buffer = buf;
+  src.connect(ac.destination);
+  const tDrop = (conf.introFrames + TEMPLATE.dropK) / FPS;
+  src.start(0, Math.max(0, tDrop - 2.5), 5);
+  dropPlayer = src;
+  src.onended = () => { if (dropPlayer === src) dropPlayer = null; };
+});
 
 $('introLen').value = (TEMPLATE.introDefault / FPS).toFixed(1);
 renderCards();

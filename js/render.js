@@ -1,4 +1,4 @@
-import { TEMPLATE, FPS } from './template.js?v=8';
+import { TEMPLATE, FPS } from './template.js?v=9';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 

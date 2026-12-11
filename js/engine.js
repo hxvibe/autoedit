@@ -1,5 +1,5 @@
-import { TEMPLATE, FPS, frameInfo, totalFrames, slotNeeds } from './template.js?v=8';
-import { Renderer } from './render.js?v=8';
+import { TEMPLATE, FPS, frameInfo, totalFrames, slotNeeds } from './template.js?v=9';
+import { Renderer } from './render.js?v=9';
 
 // ---------- 소스 프레임 ----------
 function pingpong(t, start, dur) {
@@ -103,6 +103,13 @@ export function buildEditAudio(audio, cfg) {
   }
   if (cfg.muffle) muffleIntro(chans, sr, cfg.introFrames);
   if (cfg.dropFx && cfg.introFrames >= 45) addZap(chans, sr, (cfg.introFrames + TEMPLATE.dropK) / FPS);
+  if (cfg.sfx) mixSfx(chans, sr, cfg.sfx, (cfg.introFrames + TEMPLATE.dropK) / FPS + (cfg.sfx.offset || 0));
+  // 효과음을 더해서 넘친 부분은 부드럽게 눌러 줌
+  for (const ch of chans) for (let i = 0; i < ch.length; i++) {
+    const x = ch[i];
+    if (x > 0.95) ch[i] = 0.95 + 0.05 * Math.tanh((x - 0.95) / 0.05);
+    else if (x < -0.95) ch[i] = -0.95 + 0.05 * Math.tanh((x + 0.95) / 0.05);
+  }
   return { sampleRate: sr, frames: n, chans };
 }
 
@@ -132,6 +139,29 @@ function muffleIntro(chans, sr, introFrames) {
       const t = i / sr;
       const mix = t > tOpen1 - 0.05 ? (t - (tOpen1 - 0.05)) / 0.05 : 0;
       ch[i] = (y * (1 - mix) + ch[i] * mix) * g;
+    }
+  }
+}
+
+// 사용자가 넣은 드롭 효과음을 섞음 (최대 10초)
+function mixSfx(chans, sr, sfx, t0) {
+  const b = sfx.buffer;
+  const ratio = b.sampleRate / sr;
+  const len = Math.min(Math.floor(b.duration * sr), 10 * sr);
+  const s0 = Math.round(t0 * sr);
+  const g = sfx.gain ?? 1;
+  const srcs = [b.getChannelData(0), b.getChannelData(Math.min(1, b.numberOfChannels - 1))];
+  for (let c = 0; c < 2; c++) {
+    const src = srcs[c];
+    const out = chans[c];
+    for (let i = 0; i < len; i++) {
+      const j = s0 + i;
+      if (j < 0 || j >= out.length) continue;
+      const x = i * ratio;
+      const k = Math.floor(x);
+      const v = (src[k] ?? 0) * (1 - (x - k)) + (src[k + 1] ?? 0) * (x - k);
+      const fade = Math.min(1, (len - i) / (0.02 * sr)); // 끝을 짧게 페이드
+      out[j] += v * g * fade;
     }
   }
 }
