@@ -1,4 +1,4 @@
-import { TEMPLATE, FPS } from './template.js?v=6';
+import { TEMPLATE, FPS } from './template.js?v=7';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -33,6 +33,45 @@ export class Renderer {
     this.lut = new Uint8ClampedArray(256);
     for (let v = 0; v < 256; v++) this.lut[v] = (v - 128) * 1.08 + 126;
     this.words = this.caption ? this.caption.split(/\s+/) : [];
+    this.flickerOn = opts.flicker ?? true;
+    this.lutCache = new Map();
+  }
+
+  // 참고 영상 2개 모두: 화면 전체 밝기가 살짝 밝아졌다 어두워짐을 처음부터 끝까지 반복
+  // 측정값: 평균 ±2.4%(최대 ±5%), 2~5프레임마다 바뀌고 70% 확률로 방향이 뒤집힘 (자기상관이 참고 영상과 맞도록 조정)
+  _flicker(f) {
+    if (!this.flickerOn) return 1;
+    if (!this._fl) {
+      const r = rng(4242);
+      const pts = [];
+      let pos = 0;
+      let sign = 1;
+      while (pos < 4000) {
+        if (r() < 0.7) sign = -sign;
+        const amp = (0.012 + r() * 0.038) * (r() < 0.12 ? 0.3 : 1);
+        pts.push([pos, sign * amp]);
+        pos += 2 + Math.floor(r() * 4);
+      }
+      this._fl = pts;
+    }
+    const pts = this._fl;
+    let i = 0;
+    while (i < pts.length - 2 && pts[i + 1][0] <= f) i++;
+    const [p0, v0] = pts[i];
+    const [p1, v1] = pts[i + 1];
+    const e = 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, (f - p0) / (p1 - p0)));
+    return 1 + v0 + (v1 - v0) * e;
+  }
+
+  _lutFor(gain) {
+    const key = Math.round(gain * 1000);
+    let lut = this.lutCache.get(key);
+    if (!lut) {
+      lut = new Uint8ClampedArray(256);
+      for (let v = 0; v < 256; v++) lut[v] = ((v * key) / 1000 - 128) * 1.08 + 126;
+      this.lutCache.set(key, lut);
+    }
+    return lut;
   }
 
   // 미디어 한 장을 화면에 꽉 차게 (cover) 그림
@@ -101,7 +140,7 @@ export class Renderer {
     const img = ctx.getImageData(0, 0, W, H);
     const d = img.data;
     const src = this.sharpen && !fx.dblur && !fx.hblur ? d.slice() : null;
-    const lut = this.lut;
+    const lut = this._lutFor(this._flicker(frameIndex));
     const sat = fx.gray ? 0 : 0.96;
     const wash = fx.wash || 0;
     const red = fx.red || 0;

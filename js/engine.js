@@ -1,5 +1,5 @@
-import { TEMPLATE, FPS, frameInfo, totalFrames, slotNeeds } from './template.js?v=6';
-import { Renderer } from './render.js?v=6';
+import { TEMPLATE, FPS, frameInfo, totalFrames, slotNeeds } from './template.js?v=7';
+import { Renderer } from './render.js?v=7';
 
 // ---------- 소스 프레임 ----------
 function pingpong(t, start, dur) {
@@ -236,6 +236,7 @@ export function makeRenderer(canvas, opts, cfg) {
     sharpen: opts.sharpen ?? true,
     grain: true,
     introFrames: cfg.introFrames,
+    flicker: opts.flicker ?? true,
   });
 }
 
