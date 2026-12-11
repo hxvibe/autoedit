@@ -1,12 +1,13 @@
 import { TEMPLATE, assignMedia, segmentAt } from './template.js';
 import { Renderer } from './render.js';
-import { exportFast, playRealtime, canFastExport, clipTimeFor, frameGetter } from './engine.js';
+import { exportFast, playRealtime, canFastExport, clipTimeFor, frameGetter, renderEditAudio, toAudioBuffer } from './engine.js';
 
 const $ = (id) => document.getElementById(id);
 const state = {
   media: [], // {id, file, type, el, w, h, duration, start, focusX, focusY, thumb}
-  audioBuffer: null,
-  musicName: '',
+  source: null, // 불러온 음원 (AudioBuffer)
+  musicMode: '', // builtin | raya | simple
+  edit: null, // { key, audio, buffer } 편집용으로 처리된 음악 캐시
   busy: false,
   player: null,
   listenSrc: null,
@@ -16,21 +17,41 @@ let audioCtx = null;
 const getAC = () => (audioCtx ||= new (window.AudioContext || window.webkitAudioContext)());
 
 // ---------- 음악 ----------
-// 기본 내장 음원: RAYA (Slowed) 83.14초~끝 (템플릿 시작 지점보다 0.5초 앞에서 잘라 둠)
-const BUILTIN = { url: 'audio/raya.mp3', offset: TEMPLATE.songOffset - 83.14 };
+// 기본 내장 음원(audio/raya.mp3)은 참고 에딧과 똑같이 처리된(1.045배속 + 이어 붙이기) 25초 파일
+const BUILTIN_URL = 'audio/raya.mp3';
+
+function plan() {
+  if (state.musicMode === 'builtin') return { speed: 1, parts: [{ t0: 0, src: TEMPLATE.builtinOffset }] };
+  if (state.musicMode === 'raya') return TEMPLATE.music;
+  return { speed: 1, parts: [{ t0: 0, src: offset() }] };
+}
+
+function editAudio() {
+  if (!state.source) return null;
+  const key = JSON.stringify(plan());
+  if (!state.edit || state.edit.key !== key || state.edit.src !== state.source) {
+    const audio = renderEditAudio(state.source, plan());
+    state.edit = { key, src: state.source, audio, buffer: toAudioBuffer(getAC(), audio) };
+  }
+  return state.edit;
+}
+
+function showMusic(mode, info, hint) {
+  state.musicMode = mode;
+  state.edit = null;
+  $('musicInfo').textContent = info;
+  $('musicOpts').classList.toggle('hidden', mode !== 'simple');
+  $('offsetHint').classList.toggle('hidden', !hint);
+  $('offsetHint').textContent = hint || '';
+  $('resetMusicBtn').classList.toggle('hidden', mode === 'builtin');
+}
 
 async function loadBuiltin() {
   try {
-    const res = await fetch(BUILTIN.url);
+    const res = await fetch(BUILTIN_URL);
     if (!res.ok) throw new Error(res.status);
-    const ab = await getAC().decodeAudioData(await res.arrayBuffer());
-    state.audioBuffer = ab;
-    state.musicName = 'RAYA (Slowed)';
-    $('offsetInput').value = BUILTIN.offset.toFixed(2);
-    $('musicInfo').textContent = '✅ 기본 음원: RAYA (Slowed) · 원본 에딧과 같은 구간이 들어가 있어요.';
-    $('musicOpts').classList.add('hidden');
-    $('offsetHint').classList.add('hidden');
-    $('resetMusicBtn').classList.add('hidden');
+    state.source = await getAC().decodeAudioData(await res.arrayBuffer());
+    showMusic('builtin', '✅ 기본 음원: RAYA · 참고 에딧과 같은 속도와 구간으로 들어가 있어요.');
   } catch (err) {
     console.error(err);
     $('musicInfo').textContent = '기본 음원을 불러오지 못했어요. 음원 파일을 직접 넣어 주세요.';
@@ -41,25 +62,19 @@ $('resetMusicBtn').addEventListener('click', loadBuiltin);
 
 $('musicInput').addEventListener('change', async (e) => {
   const file = e.target.files[0];
+  e.target.value = '';
   if (!file) return;
   setStatus('음악을 불러오는 중…');
   try {
-    const buf = await file.arrayBuffer();
-    const ab = await getAC().decodeAudioData(buf);
-    state.audioBuffer = ab;
-    state.musicName = file.name;
-    $('resetMusicBtn').classList.remove('hidden');
+    const ab = await getAC().decodeAudioData(await file.arrayBuffer());
+    state.source = ab;
     const dur = ab.duration;
-    const isRaya = Math.abs(dur - TEMPLATE.songLength) < 1.5;
-    const off = isRaya ? TEMPLATE.songOffset : Math.max(0, dur - TEMPLATE.duration - 0.03);
-    $('offsetInput').value = off.toFixed(2);
-    $('musicInfo').textContent = `${file.name} · ${fmt(dur)}`;
-    $('musicOpts').classList.remove('hidden');
-    const hint = $('offsetHint');
-    hint.classList.remove('hidden');
-    hint.textContent = isRaya
-      ? '✅ RAYA (Slowed) 길이와 일치해요. 원본 에딧과 같은 마지막 25초 구간을 써요.'
-      : '⚠️ RAYA (Slowed) 1:48 버전과 길이가 달라요. 일단 곡의 마지막 25초로 맞췄어요. 박자가 어긋나면 시작 지점을 조절해 주세요.';
+    if (Math.abs(dur - TEMPLATE.music.songLength) < 1.5) {
+      showMusic('raya', `${file.name} · ${fmt(dur)}`, '✅ RAYA (Slowed) 1:48 버전으로 인식했어요. 참고 에딧처럼 1.045배 빠르게, 1:12 구간에서 드롭 때 0:07 구간으로 이어 붙여요.');
+    } else {
+      $('offsetInput').value = '0.00';
+      showMusic('simple', `${file.name} · ${fmt(dur)}`, '⚠️ RAYA (Slowed) 1:48 버전이 아니라서 자동으로 맞출 수 없어요. 시작 지점부터 25초를 그대로 써요. 드롭(13.2초)에 맞게 시작 지점을 조절해 주세요.');
+    }
     setStatus('');
   } catch (err) {
     console.error(err);
@@ -69,7 +84,8 @@ $('musicInput').addEventListener('change', async (e) => {
 });
 
 $('listenBtn').addEventListener('click', () => {
-  if (!state.audioBuffer) return;
+  const ed = editAudio();
+  if (!ed) return;
   if (state.listenSrc) {
     try { state.listenSrc.stop(); } catch (e) {}
     state.listenSrc = null;
@@ -79,9 +95,9 @@ $('listenBtn').addEventListener('click', () => {
   const ac = getAC();
   ac.resume();
   const src = ac.createBufferSource();
-  src.buffer = state.audioBuffer;
+  src.buffer = ed.buffer;
   src.connect(ac.destination);
-  src.start(0, offset(), 6);
+  src.start(0, 0, 15);
   src.onended = () => {
     if (state.listenSrc === src) {
       state.listenSrc = null;
@@ -95,7 +111,7 @@ $('offsetInput').addEventListener('change', refresh);
 
 function offset() {
   const v = parseFloat($('offsetInput').value);
-  return Number.isFinite(v) ? Math.max(0, v) : TEMPLATE.songOffset;
+  return Number.isFinite(v) ? Math.max(0, v) : 0;
 }
 
 // ---------- 사진·영상 ----------
@@ -297,7 +313,7 @@ async function drawStill() {
 $('scrub').addEventListener('input', drawStill);
 
 function refresh() {
-  const ready = !!state.audioBuffer && state.media.length > 0;
+  const ready = !!state.source && state.media.length > 0;
   $('makeBtn').disabled = !ready || state.busy;
   $('playBtn').disabled = !ready || (state.busy && !state.player);
   drawStill();
@@ -317,8 +333,7 @@ $('playBtn').addEventListener('click', () => {
     canvas: c,
     media: state.media,
     assign,
-    audioBuffer: state.audioBuffer,
-    offset: offset(),
+    audioBuffer: editAudio().buffer,
     text: $('textInput').value,
     showText: $('showText').checked,
     onTime: (t) => {
@@ -357,7 +372,7 @@ $('makeBtn').addEventListener('click', async () => {
     let out;
     if (await canFastExport(w, h)) {
       out = await exportFast({
-        media: state.media, assign, audioBuffer: state.audioBuffer, offset: offset(),
+        media: state.media, assign, audio: editAudio().audio,
         width: w, height: h, text: $('textInput').value, showText: $('showText').checked, onProgress,
       });
     } else {
@@ -383,7 +398,7 @@ function recordRealtime(w, h, assign, onProgress) {
     c.height = h;
     try {
       state.player = playRealtime({
-        canvas: c, media: state.media, assign, audioBuffer: state.audioBuffer, offset: offset(),
+        canvas: c, media: state.media, assign, audioBuffer: editAudio().buffer,
         text: $('textInput').value, showText: $('showText').checked, record: true, sharpen: false,
         onTime: (t) => onProgress(t / TEMPLATE.duration),
         onEnd: (out) => {

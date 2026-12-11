@@ -18,4 +18,4 @@
 - WebCodecs + [mp4-muxer](https://github.com/Vanilagy/mp4-muxer)로 프레임 단위 인코딩을 해요. 지원하지 않는 브라우저에서는 실시간 재생하며 녹화해요.
 - 편집 타이밍은 `js/template.js`에 있어요.
 
-기본 음원(`audio/raya.mp3`)은 편집에 쓰는 RAYA (Slowed) 마지막 25초 구간이에요.
+기본 음원(`audio/raya.mp3`)은 참고 에딧과 같게 RAYA (Slowed)를 1.045배속으로 올리고 1:12 구간과 0:07 구간을 드롭에서 이어 붙인 25초 파일이에요. 1:48 RAYA (Slowed) 파일을 직접 넣어도 같은 처리를 자동으로 해요.

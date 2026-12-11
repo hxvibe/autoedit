@@ -39,17 +39,39 @@ function seek(v, time) {
   });
 }
 
-// 음악 구간 잘라내기 (스테레오, 앞뒤 짧은 페이드)
-export function sliceAudio(buffer, offset, duration) {
+// 편집용 음악 만들기
+// plan: { speed, parts: [{ t0, src }] } — t0(편집 시간)부터 원곡 src 지점을 speed배속으로 재생
+export function renderEditAudio(buffer, plan, duration = TEMPLATE.duration) {
   const sr = buffer.sampleRate;
   const n = Math.round(duration * sr);
-  const start = Math.round(offset * sr);
+  const speed = plan.speed || 1;
+  const parts = plan.parts;
+  const xf = Math.round(0.03 * sr);
   const chans = [];
   for (let c = 0; c < 2; c++) {
-    const srcCh = buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1));
+    const src = buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1));
     const out = new Float32Array(n);
-    const avail = Math.max(0, Math.min(n, srcCh.length - start));
-    if (avail > 0 && start >= 0) out.set(srcCh.subarray(start, start + avail));
+    const sample = (pos) => {
+      if (pos < 0 || pos >= src.length - 1) return 0;
+      const i = Math.floor(pos);
+      const f = pos - i;
+      return src[i] * (1 - f) + src[i + 1] * f;
+    };
+    for (let pi = 0; pi < parts.length; pi++) {
+      const p = parts[pi];
+      const start = Math.round(p.t0 * sr);
+      const end = pi + 1 < parts.length ? Math.round(parts[pi + 1].t0 * sr) : n;
+      // 다음 구간과 30ms 겹쳐서 자연스럽게 이어 붙임
+      const stop = Math.min(n, pi + 1 < parts.length ? end + xf : end);
+      const from = pi > 0 ? start : 0;
+      for (let i = from; i < stop; i++) {
+        const v = sample((p.src + ((i - start) / sr) * speed) * sr);
+        let g = 1;
+        if (pi > 0 && i < start + xf) g = (i - start) / xf;
+        if (pi + 1 < parts.length && i >= end) g = 1 - (i - end) / xf;
+        out[i] += v * g;
+      }
+    }
     const fadeIn = Math.round(0.02 * sr);
     const fadeOut = Math.round(0.4 * sr);
     for (let i = 0; i < fadeIn && i < n; i++) out[i] *= i / fadeIn;
@@ -57,6 +79,13 @@ export function sliceAudio(buffer, offset, duration) {
     chans.push(out);
   }
   return { sampleRate: sr, frames: n, chans };
+}
+
+export function toAudioBuffer(ctx, audio) {
+  const b = ctx.createBuffer(2, audio.frames, audio.sampleRate);
+  b.copyToChannel(audio.chans[0], 0);
+  b.copyToChannel(audio.chans[1], 1);
+  return b;
 }
 
 async function pickVideoConfig(width, height) {
@@ -121,9 +150,8 @@ export async function canFastExport(width, height) {
 }
 
 // 빠른 내보내기: WebCodecs로 프레임 단위 인코딩 → MP4
-export async function exportFast({ media, assign, audioBuffer, offset, width, height, text, showText, onProgress, signal }) {
+export async function exportFast({ media, assign, audio, width, height, text, showText, onProgress, signal }) {
   const vSel = await pickVideoConfig(width, height);
-  const audio = sliceAudio(audioBuffer, offset, TEMPLATE.duration);
   const aSel = await pickAudioConfig(audio.sampleRate);
   if (!vSel || !aSel) throw new Error('NO_WEBCODECS');
 
@@ -207,7 +235,7 @@ export async function exportFast({ media, assign, audioBuffer, offset, width, he
 }
 
 // 실시간 재생 (미리보기 / 구형 브라우저용 녹화 내보내기)
-export function playRealtime({ canvas, media, assign, audioBuffer, offset, text, showText, record = false, sharpen = false, onTime, onEnd }) {
+export function playRealtime({ canvas, media, assign, audioBuffer, text, showText, record = false, sharpen = false, onTime, onEnd }) {
   const renderer = new Renderer(canvas, { text, showText, sharpen, grain: true });
   const getFrame = frameGetter(media, assign);
   const ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -233,7 +261,7 @@ export function playRealtime({ canvas, media, assign, audioBuffer, offset, text,
   let curSi = -1;
   let curVideo = null;
   const t0 = ac.currentTime + 0.25;
-  src.start(t0, offset, TEMPLATE.duration);
+  src.start(t0, 0, TEMPLATE.duration);
 
   const finish = () => {
     if (stopped) return;

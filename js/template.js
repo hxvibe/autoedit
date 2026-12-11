@@ -4,12 +4,20 @@
 
 export const TEMPLATE = {
   name: 'RAYA',
-  // RAYA (Slowed) 1:48 버전 기준, 마지막 약 25초 구간
-  songOffset: 83.64,
-  songLength: 108.6,
+  // 참고 에딧의 음악 = RAYA (Slowed) 1:48 버전을 1.045배 빠르게(음높이도 함께 올라감) 재생하고,
+  // 1:12.1 지점부터 쓰다가 드롭(13.2초)에서 0:07.5 지점으로 이어 붙인 것
+  music: {
+    songLength: 108.6,
+    speed: 1.045,
+    parts: [
+      { t0: 0, src: 72.118 },
+      { t0: 13.2, src: 7.548 },
+    ],
+  },
+  builtinOffset: 0.5, // 내장 음원(audio/raya.mp3)은 이미 위 처리를 한 파일이고, 앞에 0.5초 여유가 있음
   duration: 24.93,
   videoEnd: 23.93, // 이후로는 검은 화면 + 음악 여운
-  bpm: 99.4,
+  bpm: 102.3,
   textEnd: 14.5, // 자막은 드롭 직후 흩어지며 사라짐
 
   // 고유 장면 슬롯 (사용자가 넣은 사진/영상이 순서대로 들어감)
@@ -37,12 +45,12 @@ export const TEMPLATE = {
     { slot: 6, s: 15.13, e: 15.73, zoom: [1.08, 1.12] },
     { slot: 7, s: 15.73, e: 16.93, zoom: [1.04, 1.12], blurOut: [16.83, 16.93] },
     { slot: 8, s: 16.93, e: 17.47, zoom: [1.12, 1.05], blurIn: [16.93, 17.1], blurOut: [17.4, 17.47] },
-    { slot: 9, s: 17.47, e: 19.27, zoom: [1.04, 1.1], pulses: 17.905, blurOut: [19.17, 19.27] },
+    { slot: 9, s: 17.47, e: 19.27, zoom: [1.04, 1.1], pulses: 17.86, blurOut: [19.17, 19.27] },
     { slot: 5, s: 19.27, e: 19.83, zoom: [1.16, 1.08], blurIn: [19.27, 19.5], spin: true, blurOut: [19.76, 19.83], repeat: true },
     { slot: 6, s: 19.83, e: 20.4, zoom: [1.08, 1.12], repeat: true },
     { slot: 7, s: 20.4, e: 21.57, zoom: [1.04, 1.12], blurOut: [21.5, 21.57], repeat: true },
     { slot: 8, s: 21.57, e: 22.13, zoom: [1.12, 1.05], blurIn: [21.57, 21.75], blurOut: [22.07, 22.13], repeat: true },
-    { slot: 9, s: 22.13, e: 23.93, zoom: [1.04, 1.12], pulses: 22.51, repeat: true },
+    { slot: 9, s: 22.13, e: 23.93, zoom: [1.04, 1.12], pulses: 22.54, repeat: true },
   ],
 
   // 전체 화면 효과
