@@ -1,5 +1,5 @@
-import { TEMPLATE, FPS, frameInfo, totalFrames } from './template.js?v=5';
-import { exportFast, exportFallback, exportPlan, buildEditAudio, prepareFrame, makeRenderer } from './engine.js?v=5';
+import { TEMPLATE, FPS, frameInfo, totalFrames } from './template.js?v=6';
+import { exportFast, exportFallback, exportPlan, checkAudio, buildEditAudio, prepareFrame, makeRenderer } from './engine.js?v=6';
 
 const $ = (id) => document.getElementById(id);
 const state = {
@@ -385,12 +385,24 @@ async function run(quality, isPreview) {
     const args = { media: media(), cfg: conf, audio, width: w, height: h, opts: o, onProgress };
     let out;
     const plan = await exportPlan(w, h);
-    if (plan.mode === 'fast') out = await exportFast(args);
-    else {
+    if (plan.mode === 'fast') {
+      try {
+        out = await exportFast(args);
+      } catch (e) {
+        if (e.message !== 'SILENT_AUDIO') throw e;
+        // 소리가 확인되지 않으면 녹화 방식으로 다시 만듦
+        console.warn('audio check failed', e.tried);
+        setStatus('이 기기에서 오디오 인코딩이 제대로 되지 않아서, 음악과 함께 실시간으로 녹화하는 방식으로 다시 만들어요. 끝날 때까지 화면을 켜 두세요.');
+        out = await exportFallback({ ...args, displayCanvas: pc, audioContext: ac });
+        out.tried = e.tried;
+      }
+    } else {
       setStatus('이 브라우저에서는 그려 둔 뒤 음악과 함께 실시간으로 녹화해요. 끝날 때까지 화면을 켜 두세요.');
       out = await exportFallback({ ...args, displayCanvas: pc, audioContext: ac });
     }
+    if (!out.audioCheck) out.audioCheck = await checkAudio(out.blob);
     showResult(out, isPreview);
+    $('diag').textContent = `오디오 ${String(out.audioCodec || '?').toUpperCase()} · ${out.audioCheck.ok ? '소리 확인됨' : '소리 확인 안 됨'}${out.tried ? ' · 시도 ' + out.tried.join(', ') : ''} · ${navigator.userAgent.match(/(iPhone|iPad|Android|Windows|Mac OS X|Linux)/)?.[0] || ''}`;
     setStatus(out.audioCodec && out.audioCodec !== 'aac'
       ? '이 브라우저는 AAC 오디오를 만들지 못해서 Opus 오디오로 저장했어요. 아이폰 사진 앱 등 일부 앱에서는 소리가 안 날 수 있어요. 그럴 땐 PC나 안드로이드의 Chrome에서 만들어 보세요.'
       : '');

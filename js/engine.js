@@ -1,5 +1,5 @@
-import { TEMPLATE, FPS, frameInfo, totalFrames, slotNeeds } from './template.js?v=5';
-import { Renderer } from './render.js?v=5';
+import { TEMPLATE, FPS, frameInfo, totalFrames, slotNeeds } from './template.js?v=6';
+import { Renderer } from './render.js?v=6';
 
 // ---------- 소스 프레임 ----------
 function pingpong(t, start, dur) {
@@ -215,7 +215,8 @@ function resample(chans, fromSr, toSr) {
 // 어떤 방식으로 만들지: AAC 오디오를 최우선 (Opus 오디오는 아이폰 등에서 소리가 안 날 수 있음)
 export async function exportPlan(width, height) {
   const v = await pickVideoConfig(width, height);
-  const a = await pickAudioConfig(48000);
+  const cands = await audioCandidates(48000);
+  const a = cands[0];
   const fast = !!(v && a && window.Mp4Muxer);
   const recAac = !!(window.MediaRecorder && ['video/mp4;codecs=avc1,mp4a', 'video/mp4;codecs="avc1,mp4a.40.2"'].some((t) => MediaRecorder.isTypeSupported(t)));
   if (fast && a.mux === 'aac') return { mode: 'fast', audio: 'aac' };
@@ -238,47 +239,72 @@ export function makeRenderer(canvas, opts, cfg) {
   });
 }
 
-// 빠른 내보내기: WebCodecs로 프레임 단위 인코딩 → MP4
-export async function exportFast({ media, cfg, audio, width, height, opts, onProgress, signal }) {
-  const vSel = await pickVideoConfig(width, height);
-  const aSel = await pickAudioConfig(audio.sampleRate);
-  if (!vSel || !aSel) throw new Error('NO_WEBCODECS');
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const renderer = makeRenderer(canvas, opts, cfg);
-  const muxer = new Mp4Muxer.Muxer({
-    target: new Mp4Muxer.ArrayBufferTarget(),
-    video: { codec: vSel.mux, width, height, frameRate: FPS },
-    audio: { codec: aSel.mux, numberOfChannels: 2, sampleRate: aSel.cfg.sampleRate },
-    fastStart: 'in-memory',
-    firstTimestampBehavior: 'offset',
-  });
-  let encErr = null;
-  const venc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (e) => (encErr = e) });
-  venc.configure(vSel.cfg);
-  const total = totalFrames(cfg);
-  for (let i = 0; i < total; i++) {
-    if (signal?.aborted) throw new Error('ABORTED');
-    if (encErr) throw encErr;
-    const info = frameInfo(i, cfg);
-    const fr = info.solid ? null : await prepareFrame(media, info);
-    renderer.draw(info, fr);
-    const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
-    venc.encode(frame, { keyFrame: i % 60 === 0 });
-    frame.close();
-    while (venc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 4));
-    if (i % 3 === 0) {
-      onProgress?.(i / total, canvas);
-      await new Promise((r) => setTimeout(r, 0));
+// 오디오 인코더 후보 (AAC 우선)
+async function audioCandidates(sampleRate) {
+  const out = [];
+  if (typeof AudioEncoder === 'undefined') return out;
+  for (const c of [{ codec: 'mp4a.40.2', mux: 'aac' }, { codec: 'opus', mux: 'opus' }]) {
+    for (const sr of [sampleRate, 48000, 44100]) {
+      const cfg = { codec: c.codec, sampleRate: sr, numberOfChannels: 2, bitrate: 192000 };
+      if (c.mux === 'aac') cfg.aac = { format: 'aac' };
+      try {
+        const r = await AudioEncoder.isConfigSupported(cfg);
+        if (r.supported) { out.push({ cfg, mux: c.mux }); break; }
+      } catch (e) {}
     }
   }
-  await venc.flush();
-  venc.close();
+  return out;
+}
 
-  const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: (e) => (encErr = e) });
-  aenc.configure(aSel.cfg);
-  const sr = aSel.cfg.sampleRate;
+// 2바이트 AAC AudioSpecificConfig (AAC-LC)
+function aacASC(sampleRate, channels) {
+  const rates = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+  const idx = Math.max(0, rates.indexOf(sampleRate));
+  return new Uint8Array([(2 << 3) | (idx >> 1), ((idx & 1) << 7) | (channels << 3)]);
+}
+
+// 결과 파일에 실제로 소리가 들어 있는지 디코딩해서 확인
+export async function checkAudio(blob) {
+  try {
+    const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const ctx = new Ctx(2, 44100, 44100);
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const d = buf.getChannelData(0);
+    let sum = 0;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 64) { sum += d[i] * d[i]; n++; }
+    const rms = Math.sqrt(sum / Math.max(1, n));
+    return { ok: rms > 0.003 && buf.duration > 1, rms, duration: buf.duration };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+}
+
+async function encodeAudioInto(muxer, sel, audio) {
+  let err = null;
+  const sr = sel.cfg.sampleRate;
+  const aenc = new AudioEncoder({
+    output: (chunk, meta) => {
+      let data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      // ADTS 헤더가 붙어 나오는 기기 대비: 헤더 제거
+      if (sel.mux === 'aac' && data.length > 7 && data[0] === 0xff && (data[1] & 0xf0) === 0xf0) {
+        const hl = data[1] & 1 ? 7 : 9;
+        data = data.subarray(hl);
+      }
+      // 디코더 설정이 비어 있으면 넘기지 않음 (mp4-muxer가 올바른 설정을 덮어쓰는 문제)
+      let m;
+      if (meta?.decoderConfig) {
+        const desc = meta.decoderConfig.description;
+        const len = desc ? desc.byteLength : 0;
+        if (sel.mux === 'aac') m = { decoderConfig: { codec: 'mp4a.40.2', sampleRate: sr, numberOfChannels: 2, description: len >= 2 ? desc : aacASC(sr, 2) } };
+        else if (len >= 18) m = { decoderConfig: { ...meta.decoderConfig } };
+      }
+      muxer.addAudioChunkRaw(data, chunk.type, chunk.timestamp, chunk.duration, m);
+    },
+    error: (e) => (err = e),
+  });
+  aenc.configure(sel.cfg);
   const chans = resample(audio.chans, audio.sampleRate, sr);
   const n = chans[0].length;
   for (let p = 0; p < n; p += 4096) {
@@ -292,10 +318,77 @@ export async function exportFast({ media, cfg, audio, width, height, opts, onPro
   }
   await aenc.flush();
   aenc.close();
+  if (err) throw err;
+}
+
+// 빠른 내보내기: WebCodecs로 프레임 단위 인코딩 → MP4.
+// 영상은 한 번만 인코딩하고, 오디오는 소리가 확인될 때까지 형식을 바꿔 다시 묶음
+export async function exportFast({ media, cfg, audio, width, height, opts, onProgress, signal }) {
+  const vSel = await pickVideoConfig(width, height);
+  const aCands = await audioCandidates(audio.sampleRate);
+  if (!vSel || !aCands.length) throw new Error('NO_WEBCODECS');
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const renderer = makeRenderer(canvas, opts, cfg);
+  const vchunks = [];
+  let encErr = null;
+  const venc = new VideoEncoder({
+    output: (chunk, meta) => {
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      vchunks.push({ data, type: chunk.type, timestamp: chunk.timestamp, duration: chunk.duration, meta });
+    },
+    error: (e) => (encErr = e),
+  });
+  venc.configure(vSel.cfg);
+  const total = totalFrames(cfg);
+  for (let i = 0; i < total; i++) {
+    if (signal?.aborted) throw new Error('ABORTED');
+    if (encErr) throw encErr;
+    const info = frameInfo(i, cfg);
+    const fr = info.solid ? null : await prepareFrame(media, info);
+    renderer.draw(info, fr);
+    const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
+    venc.encode(frame, { keyFrame: i % 60 === 0 });
+    frame.close();
+    while (venc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 4));
+    if (i % 3 === 0) {
+      onProgress?.((i / total) * 0.95, canvas);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+  await venc.flush();
+  venc.close();
   if (encErr) throw encErr;
-  muxer.finalize();
-  onProgress?.(1, canvas);
-  return { blob: new Blob([muxer.target.buffer], { type: 'video/mp4' }), ext: 'mp4', audioCodec: aSel.mux };
+
+  const tried = [];
+  for (const sel of aCands) {
+    try {
+      const muxer = new Mp4Muxer.Muxer({
+        target: new Mp4Muxer.ArrayBufferTarget(),
+        video: { codec: vSel.mux, width, height, frameRate: FPS },
+        audio: { codec: sel.mux, numberOfChannels: 2, sampleRate: sel.cfg.sampleRate },
+        fastStart: 'in-memory',
+        firstTimestampBehavior: 'offset',
+      });
+      for (const c of vchunks) muxer.addVideoChunkRaw(c.data, c.type, c.timestamp, c.duration, c.meta);
+      await encodeAudioInto(muxer, sel, audio);
+      muxer.finalize();
+      const blob = new Blob([muxer.target.buffer], { type: 'video/mp4' });
+      const check = await checkAudio(blob);
+      tried.push(`${sel.mux}:${check.ok ? 'ok' : check.error || 'silent'}`);
+      if (check.ok) {
+        onProgress?.(1, canvas);
+        return { blob, ext: 'mp4', audioCodec: sel.mux, audioCheck: check, tried };
+      }
+    } catch (e) {
+      tried.push(`${sel.mux}:${e?.message || e}`);
+    }
+  }
+  const e = new Error('SILENT_AUDIO');
+  e.tried = tried;
+  throw e;
 }
 
 // 구형 브라우저용: 프레임을 먼저 전부 그려 두고(JPEG), 음악과 함께 실시간 재생하며 녹화
