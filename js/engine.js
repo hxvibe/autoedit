@@ -1,32 +1,52 @@
-import { TEMPLATE, segmentAt } from './template.js';
+import { TEMPLATE, FPS, frameInfo, totalFrames, slotNeeds } from './template.js';
 import { Renderer } from './render.js';
 
-const FPS = 30;
+// ---------- 소스 프레임 ----------
+function pingpong(t, start, dur) {
+  const L = Math.max(0.05, dur - start - 0.05);
+  let x = (t - start) % (2 * L);
+  if (x < 0) x += 2 * L;
+  if (x > L) x = 2 * L - x;
+  return start + x;
+}
 
-export function clipTimeFor(assign, media, si, t) {
-  const a = assign[si];
-  const m = media[a.mediaIndex];
-  const seg = TEMPLATE.segments[si];
-  let ct = a.clipStart + (t - seg.s);
-  if (m.type === 'video' && m.duration > 0.1) {
-    const max = m.duration - 0.05;
-    if (ct > max) ct = ct % max;
+function slotMedia(media, si) {
+  const cuts = media.cuts.length ? media.cuts : media.intro ? [media.intro] : [];
+  return cuts[si % cuts.length] || null;
+}
+
+// info → { m: 미디어, t: 소스 시간(초) }
+export function resolveSource(media, info) {
+  const L = info.layer;
+  if (!L) return null;
+  let m = null;
+  let t = 0;
+  if (L.src === 'intro') m = media.intro || media.cuts[0];
+  else if (L.src === 'drop') m = media.drop || media.intro || media.cuts[0];
+  else m = slotMedia(media, L.slot);
+  if (!m) return null;
+  if (m.type === 'video') {
+    const dur = Math.max(0.1, m.duration);
+    if (L.src === 'slot') {
+      const need = slotNeeds(L.slot);
+      const start = Math.max(0, Math.min(m.start || 0, dur - need));
+      t = Math.min(start + L.t, dur - 0.04);
+    } else {
+      const start = Math.min(m.start || 0, Math.max(0, dur - 0.3));
+      t = start + L.t;
+      if (t > dur - 0.05) t = pingpong(t, start, dur); // 영상이 짧으면 앞뒤로 왕복해서 채움
+    }
   }
-  return Math.max(0, ct);
+  return { m, t };
 }
 
-export function frameGetter(media, assign) {
-  return (si) => {
-    const a = assign[si];
-    if (!a) return null;
-    const m = media[a.mediaIndex];
-    return { img: m.el, w: m.w, h: m.h, focusX: m.focusX ?? 0.5, focusY: m.focusY ?? 0.5, isImage: m.type === 'image' };
-  };
+export function frameFor(m) {
+  return { img: m.el, w: m.w, h: m.h, focusX: m.focusX ?? 0.5, focusY: m.focusY ?? 0.5 };
 }
 
-function seek(v, time) {
+export function seek(v, time) {
   return new Promise((res) => {
-    if (Math.abs(v.currentTime - time) < 0.002 && v.readyState >= 2) return res();
+    if (Math.abs(v.currentTime - time) < 0.004 && v.readyState >= 2) return res();
     let to;
     const done = () => {
       v.removeEventListener('seeked', done);
@@ -35,50 +55,102 @@ function seek(v, time) {
     };
     to = setTimeout(done, 3000);
     v.addEventListener('seeked', done);
-    v.currentTime = time;
+    v.currentTime = Math.max(0, time);
   });
 }
 
-// 편집용 음악 만들기
-// plan: { speed, parts: [{ t0, src }] } — t0(편집 시간)부터 원곡 src 지점을 speed배속으로 재생
-export function renderEditAudio(buffer, plan, duration = TEMPLATE.duration) {
-  const sr = buffer.sampleRate;
-  const n = Math.round(duration * sr);
-  const speed = plan.speed || 1;
-  const parts = plan.parts;
-  const xf = Math.round(0.03 * sr);
+export async function prepareFrame(media, info) {
+  const s = resolveSource(media, info);
+  if (!s) return null;
+  if (s.m.type === 'video') await seek(s.m.el, s.t);
+  return frameFor(s.m);
+}
+
+// ---------- 음악 ----------
+// audio: { buffer: AudioBuffer, mode: 'builtin'|'song'|'other', offset }
+export function songPosAtStart(cfg) {
+  return TEMPLATE.song.phraseStart - cfg.introFrames / FPS;
+}
+
+export function buildEditAudio(audio, cfg) {
+  const buf = audio.buffer;
+  const sr = buf.sampleRate;
+  const dur = totalFrames(cfg) / FPS;
+  const n = Math.round(dur * sr);
+  let startPos;
+  if (audio.mode === 'builtin') startPos = songPosAtStart(cfg) - TEMPLATE.builtin.from;
+  else if (audio.mode === 'song') startPos = songPosAtStart(cfg);
+  else startPos = audio.offset || 0;
+  const s0 = Math.round(startPos * sr);
+  const endT = (cfg.introFrames + 2 * TEMPLATE.phraseLen) / FPS; // 흰 화면 시점
+  const endN = Math.round(endT * sr);
   const chans = [];
   for (let c = 0; c < 2; c++) {
-    const src = buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1));
+    const src = buf.getChannelData(Math.min(c, buf.numberOfChannels - 1));
     const out = new Float32Array(n);
-    const sample = (pos) => {
-      if (pos < 0 || pos >= src.length - 1) return 0;
-      const i = Math.floor(pos);
-      const f = pos - i;
-      return src[i] * (1 - f) + src[i + 1] * f;
-    };
-    for (let pi = 0; pi < parts.length; pi++) {
-      const p = parts[pi];
-      const start = Math.round(p.t0 * sr);
-      const end = pi + 1 < parts.length ? Math.round(parts[pi + 1].t0 * sr) : n;
-      // 다음 구간과 30ms 겹쳐서 자연스럽게 이어 붙임
-      const stop = Math.min(n, pi + 1 < parts.length ? end + xf : end);
-      const from = pi > 0 ? start : 0;
-      for (let i = from; i < stop; i++) {
-        const v = sample((p.src + ((i - start) / sr) * speed) * sr);
-        let g = 1;
-        if (pi > 0 && i < start + xf) g = (i - start) / xf;
-        if (pi + 1 < parts.length && i >= end) g = 1 - (i - end) / xf;
-        out[i] += v * g;
-      }
+    for (let i = 0; i < n; i++) {
+      const j = s0 + i;
+      out[i] = j >= 0 && j < src.length ? src[j] : 0;
     }
-    const fadeIn = Math.round(0.02 * sr);
-    const fadeOut = Math.round(0.4 * sr);
-    for (let i = 0; i < fadeIn && i < n; i++) out[i] *= i / fadeIn;
-    for (let i = 0; i < fadeOut && i < n; i++) out[n - 1 - i] *= i / fadeOut;
+    const fi = Math.round(0.015 * sr);
+    for (let i = 0; i < fi && i < n; i++) out[i] *= i / fi;
+    // 흰 화면부터 지수적으로 페이드아웃 (참고 영상: 0.25초에 −18dB, 0.4초에 −29dB)
+    for (let i = endN; i < n; i++) {
+      const dt = (i - endN) / sr;
+      out[i] *= dt > 0.6 ? 0 : Math.exp(-dt / 0.12);
+    }
     chans.push(out);
   }
+  if (cfg.dropFx && cfg.introFrames >= 45) addZap(chans, sr, (cfg.introFrames + TEMPLATE.dropK) / FPS);
   return { sampleRate: sr, frames: n, chans };
+}
+
+// 참고 영상1 드롭 효과음 근사: 짧은 바람 소리 + 1.5kHz→280Hz로 떨어지는 톤
+function addZap(chans, sr, tDrop) {
+  const r = rng(99);
+  const w0 = Math.round((tDrop - 0.38) * sr);
+  const w1 = Math.round((tDrop - 0.1) * sr);
+  let lp = 0;
+  let hp = 0;
+  let prev = 0;
+  for (let i = Math.max(0, w0); i < w1 && i < chans[0].length; i++) {
+    const u = (i - w0) / (w1 - w0);
+    const x = r() * 2 - 1;
+    lp += 0.35 * (x - lp);
+    hp = 0.92 * (hp + lp - prev);
+    prev = lp;
+    const v = hp * 0.16 * u * u;
+    chans[0][i] += v;
+    chans[1][i] += v;
+  }
+  const t0 = tDrop - 0.13;
+  const T = 0.34;
+  const s0 = Math.round(t0 * sr);
+  let ph = 0;
+  for (let i = 0; i < T * sr; i++) {
+    const t = i / sr;
+    const f = 1500 * Math.pow(280 / 1500, Math.min(1, t / 0.3));
+    ph += (2 * Math.PI * f) / sr;
+    const env = Math.min(1, t / 0.01) * Math.exp(-t / 0.13);
+    const v = (Math.sin(ph) + Math.sin(2 * ph) / 2 + Math.sin(3 * ph) / 3 + Math.sin(4 * ph) / 5) * 0.22 * env
+      + Math.sin(2 * Math.PI * 70 * t) * 0.2 * Math.exp(-t / 0.09);
+    const j = s0 + i;
+    if (j >= 0 && j < chans[0].length) {
+      chans[0][j] += v;
+      chans[1][j] += v;
+    }
+  }
+}
+
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 export function toAudioBuffer(ctx, audio) {
@@ -88,9 +160,10 @@ export function toAudioBuffer(ctx, audio) {
   return b;
 }
 
+// ---------- 인코더 ----------
 async function pickVideoConfig(width, height) {
   if (typeof VideoEncoder === 'undefined') return null;
-  const bitrate = width * height > 1e6 ? 12_000_000 : 8_000_000;
+  const bitrate = width * height > 1e6 ? 12_000_000 : width * height > 3e5 ? 8_000_000 : 3_000_000;
   const cands = [
     { codec: 'avc1.640028', mux: 'avc', avc: { format: 'avc' } },
     { codec: 'avc1.4d0028', mux: 'avc', avc: { format: 'avc' } },
@@ -111,11 +184,7 @@ async function pickVideoConfig(width, height) {
 
 async function pickAudioConfig(sampleRate) {
   if (typeof AudioEncoder === 'undefined') return null;
-  const cands = [
-    { codec: 'mp4a.40.2', mux: 'aac' },
-    { codec: 'opus', mux: 'opus' },
-  ];
-  for (const c of cands) {
+  for (const c of [{ codec: 'mp4a.40.2', mux: 'aac' }, { codec: 'opus', mux: 'opus' }]) {
     for (const sr of [sampleRate, 48000, 44100]) {
       const cfg = { codec: c.codec, sampleRate: sr, numberOfChannels: 2, bitrate: 192000 };
       try {
@@ -149,18 +218,25 @@ export async function canFastExport(width, height) {
   return !!(v && a && window.Mp4Muxer);
 }
 
+export function makeRenderer(canvas, opts, cfg) {
+  return new Renderer(canvas, {
+    caption: opts.showCaption ? opts.caption : '',
+    captionMode: opts.captionMode,
+    sharpen: opts.sharpen ?? true,
+    grain: true,
+    introFrames: cfg.introFrames,
+  });
+}
+
 // 빠른 내보내기: WebCodecs로 프레임 단위 인코딩 → MP4
-export async function exportFast({ media, assign, audio, width, height, text, showText, onProgress, signal }) {
+export async function exportFast({ media, cfg, audio, width, height, opts, onProgress, signal }) {
   const vSel = await pickVideoConfig(width, height);
   const aSel = await pickAudioConfig(audio.sampleRate);
   if (!vSel || !aSel) throw new Error('NO_WEBCODECS');
-
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const renderer = new Renderer(canvas, { text, showText, sharpen: true });
-  const getFrame = frameGetter(media, assign);
-
+  const renderer = makeRenderer(canvas, opts, cfg);
   const muxer = new Mp4Muxer.Muxer({
     target: new Mp4Muxer.ArrayBufferTarget(),
     video: { codec: vSel.mux, width, height, frameRate: FPS },
@@ -168,29 +244,20 @@ export async function exportFast({ media, assign, audio, width, height, text, sh
     fastStart: 'in-memory',
     firstTimestampBehavior: 'offset',
   });
-
   let encErr = null;
-  const venc = new VideoEncoder({
-    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-    error: (e) => (encErr = e),
-  });
+  const venc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (e) => (encErr = e) });
   venc.configure(vSel.cfg);
-
-  const total = Math.round(TEMPLATE.duration * FPS);
+  const total = totalFrames(cfg);
   for (let i = 0; i < total; i++) {
     if (signal?.aborted) throw new Error('ABORTED');
     if (encErr) throw encErr;
-    const t = i / FPS;
-    const si = segmentAt(t);
-    if (si >= 0 && t < TEMPLATE.videoEnd) {
-      const m = media[assign[si].mediaIndex];
-      if (m.type === 'video') await seek(m.el, clipTimeFor(assign, media, si, t));
-    }
-    renderer.draw(t, getFrame, i);
+    const info = frameInfo(i, cfg);
+    const fr = info.solid ? null : await prepareFrame(media, info);
+    renderer.draw(info, fr);
     const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
     venc.encode(frame, { keyFrame: i % 60 === 0 });
     frame.close();
-    while (venc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 5));
+    while (venc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 4));
     if (i % 3 === 0) {
       onProgress?.(i / total, canvas);
       await new Promise((r) => setTimeout(r, 0));
@@ -199,110 +266,86 @@ export async function exportFast({ media, assign, audio, width, height, text, sh
   await venc.flush();
   venc.close();
 
-  // 오디오 인코딩
-  const aenc = new AudioEncoder({
-    output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
-    error: (e) => (encErr = e),
-  });
+  const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: (e) => (encErr = e) });
   aenc.configure(aSel.cfg);
   const sr = aSel.cfg.sampleRate;
   const chans = resample(audio.chans, audio.sampleRate, sr);
   const n = chans[0].length;
-  const block = 4096;
-  for (let p = 0; p < n; p += block) {
-    const len = Math.min(block, n - p);
+  for (let p = 0; p < n; p += 4096) {
+    const len = Math.min(4096, n - p);
     const data = new Float32Array(len * 2);
     data.set(chans[0].subarray(p, p + len), 0);
     data.set(chans[1].subarray(p, p + len), len);
-    const ad = new AudioData({
-      format: 'f32-planar',
-      sampleRate: sr,
-      numberOfFrames: len,
-      numberOfChannels: 2,
-      timestamp: Math.round((p / sr) * 1e6),
-      data,
-    });
+    const ad = new AudioData({ format: 'f32-planar', sampleRate: sr, numberOfFrames: len, numberOfChannels: 2, timestamp: Math.round((p / sr) * 1e6), data });
     aenc.encode(ad);
     ad.close();
   }
   await aenc.flush();
   aenc.close();
   if (encErr) throw encErr;
-
   muxer.finalize();
   onProgress?.(1, canvas);
   return { blob: new Blob([muxer.target.buffer], { type: 'video/mp4' }), ext: 'mp4' };
 }
 
-// 실시간 재생 (미리보기 / 구형 브라우저용 녹화 내보내기)
-export function playRealtime({ canvas, media, assign, audioBuffer, text, showText, record = false, sharpen = false, onTime, onEnd }) {
-  const renderer = new Renderer(canvas, { text, showText, sharpen, grain: true });
-  const getFrame = frameGetter(media, assign);
+// 구형 브라우저용: 프레임을 먼저 전부 그려 두고(JPEG), 음악과 함께 실시간 재생하며 녹화
+export async function exportFallback({ media, cfg, audio, width, height, opts, onProgress, displayCanvas }) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const renderer = makeRenderer(canvas, opts, cfg);
+  const total = totalFrames(cfg);
+  const frames = [];
+  for (let i = 0; i < total; i++) {
+    const info = frameInfo(i, cfg);
+    const fr = info.solid ? null : await prepareFrame(media, info);
+    renderer.draw(info, fr);
+    frames.push(await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.92)));
+    if (i % 3 === 0) {
+      onProgress?.((i / total) * 0.7, canvas);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+  const out = displayCanvas;
+  out.width = width;
+  out.height = height;
+  const octx = out.getContext('2d');
   const ac = new (window.AudioContext || window.webkitAudioContext)();
   const src = ac.createBufferSource();
-  src.buffer = audioBuffer;
+  src.buffer = toAudioBuffer(ac, audio);
+  const dest = ac.createMediaStreamDestination();
+  src.connect(dest);
   src.connect(ac.destination);
-
-  let recorder = null;
+  const stream = out.captureStream(FPS);
+  dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+  const types = ['video/mp4;codecs=avc1,mp4a', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'];
+  const mime = types.find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+  const rec = new MediaRecorder(stream, { mimeType: mime || undefined, videoBitsPerSecond: 8_000_000 });
   const chunks = [];
-  let mime = '';
-  if (record) {
-    const dest = ac.createMediaStreamDestination();
-    src.connect(dest);
-    const stream = canvas.captureStream(FPS);
-    dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
-    const types = ['video/mp4;codecs=avc1,mp4a', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
-    mime = types.find((ty) => window.MediaRecorder && MediaRecorder.isTypeSupported(ty)) || '';
-    recorder = new MediaRecorder(stream, { mimeType: mime || undefined, videoBitsPerSecond: 8_000_000 });
-    recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  }
-
-  let stopped = false;
-  let curSi = -1;
-  let curVideo = null;
-  const t0 = ac.currentTime + 0.25;
-  src.start(t0, 0, TEMPLATE.duration);
-
-  const finish = () => {
-    if (stopped) return;
-    stopped = true;
-    curVideo?.pause();
-    try { src.stop(); } catch (e) {}
-    const done = () => {
-      ac.close();
-      if (record) {
-        const type = recorder.mimeType || mime || 'video/webm';
-        onEnd?.({ blob: new Blob(chunks, { type }), ext: type.includes('mp4') ? 'mp4' : 'webm' });
-      } else onEnd?.(null);
-    };
-    if (recorder && recorder.state !== 'inactive') {
-      recorder.onstop = done;
-      recorder.stop();
-    } else done();
-  };
-
-  const loop = () => {
-    if (stopped) return;
-    const t = ac.currentTime - t0;
-    if (t >= TEMPLATE.duration) return finish();
-    if (recorder && recorder.state === 'inactive' && t >= 0) recorder.start(250);
-    const tt = Math.max(0, t);
-    const si = segmentAt(tt);
-    if (si !== curSi) {
-      curSi = si;
-      const next = si >= 0 ? media[assign[si].mediaIndex] : null;
-      const nextVideo = next && next.type === 'video' ? next.el : null;
-      if (curVideo && curVideo !== nextVideo) curVideo.pause();
-      if (nextVideo) {
-        nextVideo.currentTime = clipTimeFor(assign, media, si, tt);
-        nextVideo.play().catch(() => {});
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  const first = await createImageBitmap(frames[0]);
+  octx.drawImage(first, 0, 0);
+  const t0 = ac.currentTime + 0.3;
+  src.start(t0);
+  rec.start(250);
+  let last = -1;
+  await new Promise((resolve) => {
+    const loop = async () => {
+      const i = Math.floor((ac.currentTime - t0) * FPS);
+      if (i >= total) return resolve();
+      if (i >= 0 && i !== last) {
+        last = i;
+        const bmp = await createImageBitmap(frames[i]);
+        octx.drawImage(bmp, 0, 0);
+        bmp.close?.();
+        onProgress?.(0.7 + 0.3 * (i / total));
       }
-      curVideo = nextVideo;
-    }
-    renderer.draw(tt, getFrame, Math.round(tt * FPS));
-    onTime?.(tt);
+      requestAnimationFrame(loop);
+    };
     requestAnimationFrame(loop);
-  };
-  requestAnimationFrame(loop);
-  return { stop: finish };
+  });
+  await new Promise((r) => { rec.onstop = r; rec.stop(); });
+  ac.close();
+  const type = rec.mimeType || mime || 'video/webm';
+  return { blob: new Blob(chunks, { type }), ext: type.includes('mp4') ? 'mp4' : 'webm' };
 }

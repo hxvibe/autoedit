@@ -86,3 +86,9 @@ input[type=range]#scrub { width: 100%; margin-top: 10px; accent-color: var(--acc
 #progressBar { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width 0.15s; }
 #resultVideo { width: 100%; border-radius: 12px; background: #000; max-height: 70vh; }
 footer { text-align: center; color: var(--muted); font-size: 12px; padding: 10px 16px 30px; }
+.slot-pick { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.slot-title { font-weight: 700; font-size: 14px; }
+.slot-title small { color: var(--muted); font-weight: 500; margin-left: 4px; }
+.slot-pick .pick span { padding: 10px; font-size: 14px; }
+.media-item .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--accent); color: #fff; margin-right: 4px; }
+footer a { color: var(--muted); }
