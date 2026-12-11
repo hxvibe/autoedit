@@ -1,5 +1,5 @@
-import { TEMPLATE, FPS, frameInfo, totalFrames } from './template.js?v=9';
-import { exportFast, exportFallback, exportPlan, checkAudio, buildEditAudio, prepareFrame, makeRenderer } from './engine.js?v=9';
+import { TEMPLATE, FPS, frameInfo, totalFrames } from './template.js?v=10';
+import { exportFast, exportFallback, exportPlan, checkAudio, buildEditAudio, prepareFrame, prepareOverlay, overlayRange, makeRenderer } from './engine.js?v=10';
 
 const $ = (id) => document.getElementById(id);
 const state = {
@@ -9,6 +9,7 @@ const state = {
   audio: null, // { buffer, mode: builtin|song|other, offset }
   busy: false,
   sfx: null, // 드롭 효과음 { buffer, name }
+  overlay: null, // 드롭 오버레이 미디어
 };
 let nextId = 1;
 let audioCtx = null;
@@ -20,13 +21,18 @@ function cfg() {
   if (!Number.isFinite(sec)) sec = TEMPLATE.introDefault / FPS;
   const frames = Math.round(Math.min(TEMPLATE.introMax, Math.max(TEMPLATE.introMin, sec * FPS)));
   const sfx = state.sfx ? { buffer: state.sfx.buffer, gain: (parseFloat($('sfxVol').value) || 0) / 100, offset: parseFloat($('sfxOffset').value) || 0 } : null;
-  return { introFrames: frames, hasDrop: !!state.drop, dropFx: $('dropFx').checked, muffle: $('muffle').checked, sfx };
+  const num = (id, d) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : d; };
+  const overlay = state.overlay ? {
+    scale: num('ovSize', 50) / 100, x: num('ovX', 50) / 100, y: num('ovY', 50) / 100,
+    offset: num('ovOffset', 0), duration: Math.max(0.1, num('ovDur', 1.3)),
+  } : null;
+  return { introFrames: frames, hasDrop: !!state.drop, dropFx: $('dropFx').checked, muffle: $('muffle').checked, sfx, overlay };
 }
 function opts() {
   return { caption: $('textInput').value, captionMode: $('captionMode').value, showCaption: $('showText').checked, flicker: $('flicker').checked };
 }
 function media() {
-  return { intro: state.intro, drop: state.drop, cuts: state.cuts.slice(0, 5) };
+  return { intro: state.intro, drop: state.drop, cuts: state.cuts.slice(0, 5), overlay: state.overlay };
 }
 
 // ---------- 화면 표시 도우미 ----------
@@ -269,7 +275,7 @@ $('shuffleBtn').addEventListener('click', () => {
 $('clearBtn').addEventListener('click', () => { state.cuts = []; renderCards(); refresh(); });
 
 // ---------- 미리보기 ----------
-['textInput', 'showText', 'captionMode', 'aspectSelect', 'qualitySelect', 'introLen', 'dropFx', 'flicker', 'muffle', 'sfxVol', 'sfxOffset'].forEach((id) => $(id).addEventListener('input', refresh));
+['textInput', 'showText', 'captionMode', 'aspectSelect', 'qualitySelect', 'introLen', 'dropFx', 'flicker', 'muffle', 'sfxVol', 'sfxOffset', 'ovSize', 'ovX', 'ovY', 'ovOffset', 'ovDur'].forEach((id) => $(id).addEventListener('input', refresh));
 
 function outSize(q) {
   return $('aspectSelect').value === '9:16' ? { w: q, h: Math.round((q * 16) / 9 / 2) * 2 } : { w: q, h: q };
@@ -306,7 +312,7 @@ async function drawStill() {
   const r = makeRenderer(c, { ...opts(), sharpen: false }, conf);
   const m = media();
   if (!m.intro && !m.cuts.length) {
-    r.draw(info, null);
+    r.draw(info, null, await prepareOverlay(m, conf, f));
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#888';
     ctx.font = '600 15px sans-serif';
@@ -315,8 +321,10 @@ async function drawStill() {
     return;
   }
   const fr = info.solid ? null : await prepareFrame(m, info);
+  const ov = await prepareOverlay(m, conf, f);
   if (token !== drawToken) return;
-  r.draw(info, fr);
+  r.draw(info, fr, ov);
+  c.style.touchAction = ov ? 'none' : 'pan-y'; // 오버레이가 보일 때만 끌기 우선
 }
 $('scrub').addEventListener('input', drawStill);
 
@@ -510,6 +518,80 @@ $('dropListenBtn').addEventListener('click', () => {
   dropPlayer = src;
   src.onended = () => { if (dropPlayer === src) dropPlayer = null; };
 });
+
+// ---------- 드롭 오버레이 ----------
+function renderOverlay() {
+  const card = $('ovCard');
+  card.innerHTML = '';
+  const m = state.overlay;
+  $('ovOpts').classList.toggle('hidden', !m);
+  const zone = document.querySelector('.drop[data-drop=overlay]');
+  zone.classList.toggle('drop-sm', !!m);
+  zone.querySelector('span').innerHTML = m ? '다른 파일로 바꾸기' : '오버레이 이미지·영상 선택 <small>투명 PNG 가능 · 끌어다 놓기</small>';
+  if (!m) return;
+  const div = document.createElement('div');
+  div.className = 'media-item';
+  div.innerHTML = `<img class="thumb ov-thumb" src="${m.thumb}" alt="">
+    <div class="meta"><div class="slot">드롭 오버레이</div><div class="name">${escapeHtml(m.file.name)}<span class="badge">${m.type === 'video' ? '영상 ' + fmt(m.duration) : '사진'}</span></div></div>
+    <div class="ctrls"><button type="button" class="icon-btn del" aria-label="드롭 오버레이 삭제">${ICON('x')}</button></div>`;
+  div.querySelector('button').addEventListener('click', () => { state.overlay = null; renderOverlay(); refresh(); });
+  card.appendChild(div);
+}
+
+function jumpToOverlay() {
+  const r = overlayRange(cfg());
+  if (!r) return;
+  $('scrub').value = String(Math.max(0, r.start + 4));
+  drawStill();
+}
+
+$('ovInput').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    state.overlay = await loadMedia(file);
+    setStatus('');
+  } catch (err) {
+    console.warn(err);
+    setStatus(BAD_FILE);
+  }
+  renderOverlay();
+  refresh();
+  jumpToOverlay();
+});
+$('ovJump').addEventListener('click', jumpToOverlay);
+for (const [id, unit] of [['ovSize', '%'], ['ovX', '%'], ['ovY', '%']]) {
+  $(id).addEventListener('input', () => { $(id + 'Label').textContent = $(id).value + unit; });
+}
+
+// 미리보기 화면에서 끌어서 오버레이 위치 옮기기
+(() => {
+  const c = $('preview');
+  let dragging = false;
+  const visible = () => {
+    const r = overlayRange(cfg());
+    const f = parseInt($('scrub').value, 10) || 0;
+    return r && state.overlay && f >= r.start && f < r.end;
+  };
+  const move = (e) => {
+    const rect = c.getBoundingClientRect();
+    const x = Math.round(Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100)));
+    const y = Math.round(Math.min(100, Math.max(0, ((e.clientY - rect.top) / rect.height) * 100)));
+    $('ovX').value = x; $('ovY').value = y;
+    $('ovXLabel').textContent = x + '%'; $('ovYLabel').textContent = y + '%';
+    drawStill();
+  };
+  c.addEventListener('pointerdown', (e) => {
+    if (!visible() || state.busy) return;
+    dragging = true;
+    c.setPointerCapture(e.pointerId);
+    move(e);
+  });
+  c.addEventListener('pointermove', (e) => { if (dragging) move(e); });
+  c.addEventListener('pointerup', () => { dragging = false; });
+  c.addEventListener('pointercancel', () => { dragging = false; });
+})();
 
 $('introLen').value = (TEMPLATE.introDefault / FPS).toFixed(1);
 renderCards();

@@ -1,4 +1,4 @@
-import { TEMPLATE, FPS } from './template.js?v=9';
+import { TEMPLATE, FPS } from './template.js?v=10';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -111,13 +111,14 @@ export class Renderer {
   }
 
   // info: template.frameInfo 결과, f: {img,w,h,focusX,focusY} 또는 null
-  draw(info, f) {
+  draw(info, f, ov = null) {
     const { ctx, W, H } = this;
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     if (info.solid) {
       ctx.fillStyle = info.solid === 'white' ? '#f8f8f8' : '#000';
       ctx.fillRect(0, 0, W, H);
+      if (ov) this._drawOverlay(ov);
       return;
     }
     ctx.fillStyle = '#000';
@@ -133,6 +134,22 @@ export class Renderer {
       ctx.globalCompositeOperation = 'source-over';
     }
     if (this.caption) this._drawCaption(info);
+    if (ov) this._drawOverlay(ov);
+  }
+
+  // 드롭 오버레이: 모든 효과·자막 위에 올라가는 이미지/영상 (투명 PNG·투명 WebM 지원)
+  _drawOverlay(ov) {
+    const { ctx, W, H } = this;
+    const w = ov.scale * W;
+    const h = (w * ov.h) / ov.w;
+    const pop = 1 - Math.pow(1 - clamp(ov.appear, 0, 1), 2);
+    const s = 0.86 + 0.14 * pop;
+    ctx.save();
+    ctx.globalAlpha = clamp(Math.min(pop * 1.4, ov.fade), 0, 1);
+    ctx.translate(ov.x * W, ov.y * H);
+    ctx.scale(s, s);
+    ctx.drawImage(ov.img, -w / 2, -h / 2, w, h);
+    ctx.restore();
   }
 
   _pixelPass(fx, frameIndex) {

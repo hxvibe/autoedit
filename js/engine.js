@@ -1,5 +1,5 @@
-import { TEMPLATE, FPS, frameInfo, totalFrames, slotNeeds } from './template.js?v=9';
-import { Renderer } from './render.js?v=9';
+import { TEMPLATE, FPS, frameInfo, totalFrames, slotNeeds } from './template.js?v=10';
+import { Renderer } from './render.js?v=10';
 
 // ---------- 소스 프레임 ----------
 function pingpong(t, start, dur) {
@@ -57,6 +57,27 @@ export function seek(v, time) {
     v.addEventListener('seeked', done);
     v.currentTime = Math.max(0, time);
   });
+}
+
+// 드롭 오버레이 (드롭 순간부터 정해진 길이 동안 맨 위에 표시)
+export function overlayRange(cfg) {
+  const o = cfg.overlay;
+  if (!o) return null;
+  const start = cfg.introFrames + TEMPLATE.dropK + Math.round((o.offset || 0) * FPS);
+  return { start, end: start + Math.max(1, Math.round((o.duration || 1.3) * FPS)) };
+}
+
+export async function prepareOverlay(media, cfg, f) {
+  const m = media.overlay;
+  const r = overlayRange(cfg);
+  if (!m || !r || f < r.start || f >= r.end) return null;
+  const k = f - r.start;
+  if (m.type === 'video') {
+    const L = Math.max(0.1, m.duration - 0.05);
+    await seek(m.el, ((m.start || 0) + k / FPS) % L);
+  }
+  const o = cfg.overlay;
+  return { img: m.el, w: m.w, h: m.h, scale: o.scale, x: o.x, y: o.y, appear: (k + 1) / 4, fade: (r.end - f) / 3 };
 }
 
 export async function prepareFrame(media, info) {
@@ -410,7 +431,7 @@ export async function exportFast({ media, cfg, audio, width, height, opts, onPro
     if (encErr) throw encErr;
     const info = frameInfo(i, cfg);
     const fr = info.solid ? null : await prepareFrame(media, info);
-    renderer.draw(info, fr);
+    renderer.draw(info, fr, await prepareOverlay(media, cfg, i));
     const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
     venc.encode(frame, { keyFrame: i % 60 === 0 });
     frame.close();
@@ -464,7 +485,7 @@ export async function exportFallback({ media, cfg, audio, width, height, opts, o
   for (let i = 0; i < total; i++) {
     const info = frameInfo(i, cfg);
     const fr = info.solid ? null : await prepareFrame(media, info);
-    renderer.draw(info, fr);
+    renderer.draw(info, fr, await prepareOverlay(media, cfg, i));
     frames.push(await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.92)));
     if (i % 3 === 0) {
       onProgress?.((i / total) * 0.7, canvas);
