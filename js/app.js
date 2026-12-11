@@ -16,6 +16,29 @@ let audioCtx = null;
 const getAC = () => (audioCtx ||= new (window.AudioContext || window.webkitAudioContext)());
 
 // ---------- 음악 ----------
+// 기본 내장 음원: RAYA (Slowed) 83.14초~끝 (템플릿 시작 지점보다 0.5초 앞에서 잘라 둠)
+const BUILTIN = { url: 'audio/raya.mp3', offset: TEMPLATE.songOffset - 83.14 };
+
+async function loadBuiltin() {
+  try {
+    const res = await fetch(BUILTIN.url);
+    if (!res.ok) throw new Error(res.status);
+    const ab = await getAC().decodeAudioData(await res.arrayBuffer());
+    state.audioBuffer = ab;
+    state.musicName = 'RAYA (Slowed)';
+    $('offsetInput').value = BUILTIN.offset.toFixed(2);
+    $('musicInfo').textContent = '✅ 기본 음원: RAYA (Slowed) · 원본 에딧과 같은 구간이 들어가 있어요.';
+    $('musicOpts').classList.add('hidden');
+    $('offsetHint').classList.add('hidden');
+    $('resetMusicBtn').classList.add('hidden');
+  } catch (err) {
+    console.error(err);
+    $('musicInfo').textContent = '기본 음원을 불러오지 못했어요. 음원 파일을 직접 넣어 주세요.';
+  }
+  refresh();
+}
+$('resetMusicBtn').addEventListener('click', loadBuiltin);
+
 $('musicInput').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -25,6 +48,7 @@ $('musicInput').addEventListener('change', async (e) => {
     const ab = await getAC().decodeAudioData(buf);
     state.audioBuffer = ab;
     state.musicName = file.name;
+    $('resetMusicBtn').classList.remove('hidden');
     const dur = ab.duration;
     const isRaya = Math.abs(dur - TEMPLATE.songLength) < 1.5;
     const off = isRaya ? TEMPLATE.songOffset : Math.max(0, dur - TEMPLATE.duration - 0.03);
@@ -404,3 +428,4 @@ function fmtShort(t) { return `${t.toFixed(1)}초`; }
 function escapeHtml(s) { return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 refresh();
+loadBuiltin();

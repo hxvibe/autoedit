@@ -17,12 +17,15 @@
 
   <main>
     <section class="card" id="step-music">
-      <h2><span class="num">1</span>음악 넣기</h2>
-      <label class="pick">
-        <input type="file" id="musicInput" accept="audio/*,.mp3,.m4a,.wav,.aac">
-        <span>🎵 RAYA (Slowed) 음원 파일 선택</span>
-      </label>
-      <div id="musicInfo" class="muted">아직 음악이 없어요. 박자는 RAYA (Slowed) 1:48 버전에 맞춰져 있어요.</div>
+      <h2><span class="num">1</span>음악</h2>
+      <div id="musicInfo" class="muted">기본 음원(RAYA Slowed)을 불러오는 중…</div>
+      <div class="row">
+        <label class="pick" style="flex:1 1 auto">
+          <input type="file" id="musicInput" accept="audio/*,.mp3,.m4a,.wav,.aac">
+          <span>🎵 다른 음원으로 바꾸기 (선택)</span>
+        </label>
+        <button class="ghost small hidden" id="resetMusicBtn" type="button">기본 음원으로</button>
+      </div>
       <div id="musicOpts" class="row hidden">
         <label class="field">시작 지점(초)
           <input type="number" id="offsetInput" step="0.01" min="0" value="83.64">
@@ -96,7 +99,7 @@
   </main>
 
   <footer>
-    음악과 사진·영상은 직접 가진 파일을 사용하세요. 이 사이트는 음원을 제공하지 않아요.<br>
+    기본 음원: RAYA (Slowed) 마지막 25초 구간<br>
     Chrome · Edge · Safari 최신 버전 권장
   </footer>
 
