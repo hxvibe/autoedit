@@ -27,6 +27,13 @@ function media() {
   return { intro: state.intro, drop: state.drop, cuts: state.cuts.slice(0, 5) };
 }
 
+// ---------- 화면 표시 도우미 ----------
+const ICON = (id) => `<svg class="ic" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+function setInfo(el, kind, text) {
+  el.className = el.id === 'musicInfo' ? `info ${kind || ''}` : `hint info ${kind || ''}`;
+  el.innerHTML = (kind === 'ok' ? ICON('check') : kind === 'warn' ? ICON('alert') : '') + `<span>${escapeHtml(text)}</span>`;
+}
+
 // ---------- 음악 ----------
 async function loadBuiltin() {
   try {
@@ -34,13 +41,13 @@ async function loadBuiltin() {
     if (!res.ok) throw new Error(res.status);
     const buffer = await getAC().decodeAudioData(await res.arrayBuffer());
     state.audio = { buffer, mode: 'builtin' };
-    $('musicInfo').textContent = `✅ 기본 음원: ${TEMPLATE.song.name} · 참고 에딧과 같은 구간이 자동으로 맞춰져요.`;
+    setInfo($('musicInfo'), 'ok', `기본 음원: ${TEMPLATE.song.name} · 참고 에딧과 같은 구간이 자동으로 맞춰져요.`);
     $('musicOpts').classList.add('hidden');
     $('musicHint').classList.add('hidden');
     $('resetMusicBtn').classList.add('hidden');
   } catch (err) {
     console.error(err);
-    $('musicInfo').textContent = '기본 음원을 불러오지 못했어요. 음원 파일을 직접 넣어 주세요.';
+    setInfo($('musicInfo'), 'warn', '기본 음원을 불러오지 못했어요. 음원 파일을 직접 넣어 주세요.');
   }
   refresh();
 }
@@ -56,15 +63,14 @@ $('musicInput').addEventListener('change', async (e) => {
     const dur = buffer.duration;
     const isSong = Math.abs(dur - TEMPLATE.song.length) < 1.5;
     state.audio = { buffer, mode: isSong ? 'song' : 'other', offset: 0 };
-    $('musicInfo').textContent = `${file.name} · ${fmt(dur)}`;
+    setInfo($('musicInfo'), isSong ? 'ok' : '', `${file.name} · ${fmt(dur)}`);
     $('resetMusicBtn').classList.remove('hidden');
     $('musicOpts').classList.toggle('hidden', isSong);
     $('offsetInput').value = '0';
     const hint = $('musicHint');
     hint.classList.remove('hidden');
-    hint.textContent = isSong
-      ? `✅ ${TEMPLATE.song.name} 원곡 길이와 같아요. 참고 에딧과 같은 구간으로 맞췄어요.`
-      : '⚠️ 템플릿 음악과 다른 곡이에요. 박자에 맞추려면 "음악 시작 지점"을 조절하세요. 인트로가 끝나고 컷이 시작될 때 드롭이 오면 잘 맞아요.';
+    if (isSong) setInfo(hint, 'ok', `${TEMPLATE.song.name} 원곡 길이와 같아요. 참고 에딧과 같은 구간으로 맞췄어요.`);
+    else setInfo(hint, 'warn', '템플릿 음악과 다른 곡이에요. 박자에 맞추려면 "음악 시작 지점"을 조절하세요. 인트로가 끝나고 컷이 시작될 때 드롭이 오면 잘 맞아요.');
     setStatus('');
   } catch (err) {
     console.error(err);
@@ -204,10 +210,15 @@ function renderCards() {
   for (const [key, el] of [['intro', $('introCard')], ['drop', $('dropCard')]]) {
     el.innerHTML = '';
     const m = state[key];
+    const zone = document.querySelector(`.drop[data-drop=${key}]`);
+    const label = key === 'intro' ? '인트로 영상' : '드롭 컷';
+    zone.classList.toggle('drop-sm', !!m);
+    zone.querySelector('span').innerHTML = m ? `다른 파일로 바꾸기` : `${label} 선택 <small>또는 여기로 끌어다 놓기</small>`;
     if (!m) continue;
     const div = document.createElement('div');
     div.className = 'media-item';
-    div.innerHTML = itemHTML(m, key === 'intro' ? '인트로' : '드롭 컷', '') + '<div class="ctrls"><button data-a="del" title="삭제">✕</button></div>';
+    const name = key === 'intro' ? '인트로 영상' : '드롭 컷';
+    div.innerHTML = itemHTML(m, name, '') + `<div class="ctrls"><button type="button" class="icon-btn del" data-a="del" aria-label="${name} 삭제">${ICON('x')}</button></div>`;
     bindOpts(div, m);
     div.querySelector('[data-a=del]').addEventListener('click', () => { state[key] = null; renderCards(); refresh(); });
     el.appendChild(div);
@@ -222,9 +233,9 @@ function renderCards() {
     const sub = slot ? slot.hint : '컷은 5개까지만 써요';
     li.innerHTML = itemHTML(m, title, sub) + `
       <div class="ctrls">
-        <button data-a="up" title="위로">↑</button>
-        <button data-a="down" title="아래로">↓</button>
-        <button data-a="del" title="삭제">✕</button>
+        <button type="button" class="icon-btn" data-a="up" aria-label="${i + 1}번 컷 위로" ${i === 0 ? 'disabled' : ''}>${ICON('up')}</button>
+        <button type="button" class="icon-btn" data-a="down" aria-label="${i + 1}번 컷 아래로" ${i === state.cuts.length - 1 ? 'disabled' : ''}>${ICON('down')}</button>
+        <button type="button" class="icon-btn del" data-a="del" aria-label="${i + 1}번 컷 삭제">${ICON('x')}</button>
       </div>`;
     bindOpts(li, m);
     li.querySelectorAll('[data-a]').forEach((b) => {
@@ -241,7 +252,7 @@ function renderCards() {
     ol.appendChild(li);
   });
   const n = state.cuts.length;
-  $('cutsCount').textContent = n ? `${n}개${n < 5 ? ` · ${5 - n}개 더 넣으면 장면마다 달라져요` : ''}` : '';
+  $('cutsCount').textContent = n ? `${n}개${n < 5 ? ` · ${5 - n}개 더 넣으면 장면마다 달라져요` : n > 5 ? ' · 앞의 5개만 써요' : ''}` : '';
 }
 
 $('shuffleBtn').addEventListener('click', () => {
@@ -307,12 +318,43 @@ async function drawStill() {
 }
 $('scrub').addEventListener('input', drawStill);
 
+function stepState(id, done, text) {
+  const card = $(id);
+  card.classList.toggle('done', !!done);
+  const st = card.querySelector('.state');
+  if (st) st.textContent = text || '';
+}
+
 function refresh() {
   const ready = !!state.audio && !!(state.intro || state.cuts.length);
   $('makeBtn').disabled = !ready || state.busy;
   $('previewBtn').disabled = !ready || state.busy;
+  const n = Math.min(5, state.cuts.length);
+  stepState('step1', !!state.audio, state.audio ? '준비됨' : '');
+  stepState('step2', !!state.intro, state.intro ? `${(cfg().introFrames / FPS).toFixed(1)}초` : '영상 필요');
+  stepState('step3', n >= 5, n ? `${n} / 5` : '0 / 5');
+  const missing = [];
+  if (!state.audio) missing.push('음악');
+  if (!state.intro && !state.cuts.length) missing.push('인트로 영상이나 컷');
+  $('readyHint').textContent = state.busy ? '' : missing.length ? `${missing.join(', ')}을(를) 넣으면 만들 수 있어요.` : '';
   drawStill();
 }
+
+// ---------- 끌어다 놓기 ----------
+document.querySelectorAll('.drop[data-drop]').forEach((zone) => {
+  const input = zone.querySelector('input[type=file]');
+  ['dragenter', 'dragover'].forEach((ev) => zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach((ev) => zone.addEventListener(ev, () => zone.classList.remove('over')));
+  zone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const files = [...(e.dataTransfer?.files || [])].filter((f) => /^(image|video)\//.test(f.type) || /\.(mp4|mov|m4v|webm|jpe?g|png|webp|gif)$/i.test(f.name));
+    if (!files.length) return;
+    const dt = new DataTransfer();
+    (input.multiple ? files : files.slice(0, 1)).forEach((f) => dt.items.add(f));
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change'));
+  });
+});
 
 // ---------- 내보내기 ----------
 async function run(quality, isPreview) {
@@ -329,6 +371,7 @@ async function run(quality, isPreview) {
   const started = performance.now();
   const onProgress = (p, canvas) => {
     $('progressBar').style.width = `${(p * 100).toFixed(1)}%`;
+    $('progressRole').setAttribute('aria-valuenow', String(Math.round(p * 100)));
     const el = (performance.now() - started) / 1000;
     const eta = p > 0.03 ? Math.max(0, el / p - el) : 0;
     $('progressText').textContent = `${isPreview ? '미리보기 만드는 중' : '만드는 중'}… ${Math.round(p * 100)}%${eta ? ` · 약 ${Math.ceil(eta)}초 남음` : ''}`;
@@ -374,7 +417,9 @@ function showResult({ blob, ext }, isPreview) {
     sb.classList.remove('hidden');
     sb.onclick = () => navigator.share({ files: [file] }).catch(() => {});
   } else sb.classList.add('hidden');
-  $('result').scrollIntoView({ behavior: 'smooth' });
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  $('result').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  $('resultTitle').focus({ preventScroll: true });
 }
 
 // ---------- 유틸 ----------
