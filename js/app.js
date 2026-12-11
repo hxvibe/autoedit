@@ -1,5 +1,5 @@
-import { TEMPLATE, FPS, frameInfo, totalFrames } from './template.js?v=7';
-import { exportFast, exportFallback, exportPlan, checkAudio, buildEditAudio, prepareFrame, makeRenderer } from './engine.js?v=7';
+import { TEMPLATE, FPS, frameInfo, totalFrames } from './template.js?v=8';
+import { exportFast, exportFallback, exportPlan, checkAudio, buildEditAudio, prepareFrame, makeRenderer } from './engine.js?v=8';
 
 const $ = (id) => document.getElementById(id);
 const state = {
@@ -18,7 +18,7 @@ function cfg() {
   let sec = parseFloat($('introLen').value);
   if (!Number.isFinite(sec)) sec = TEMPLATE.introDefault / FPS;
   const frames = Math.round(Math.min(TEMPLATE.introMax, Math.max(TEMPLATE.introMin, sec * FPS)));
-  return { introFrames: frames, hasDrop: !!state.drop, dropFx: $('dropFx').checked };
+  return { introFrames: frames, hasDrop: !!state.drop, dropFx: $('dropFx').checked, muffle: $('muffle').checked };
 }
 function opts() {
   return { caption: $('textInput').value, captionMode: $('captionMode').value, showCaption: $('showText').checked, flicker: $('flicker').checked };
@@ -267,7 +267,7 @@ $('shuffleBtn').addEventListener('click', () => {
 $('clearBtn').addEventListener('click', () => { state.cuts = []; renderCards(); refresh(); });
 
 // ---------- 미리보기 ----------
-['textInput', 'showText', 'captionMode', 'aspectSelect', 'qualitySelect', 'introLen', 'dropFx', 'flicker'].forEach((id) => $(id).addEventListener('input', refresh));
+['textInput', 'showText', 'captionMode', 'aspectSelect', 'qualitySelect', 'introLen', 'dropFx', 'flicker', 'muffle'].forEach((id) => $(id).addEventListener('input', refresh));
 
 function outSize(q) {
   return $('aspectSelect').value === '9:16' ? { w: q, h: Math.round((q * 16) / 9 / 2) * 2 } : { w: q, h: q };

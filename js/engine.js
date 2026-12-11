@@ -1,5 +1,5 @@
-import { TEMPLATE, FPS, frameInfo, totalFrames, slotNeeds } from './template.js?v=7';
-import { Renderer } from './render.js?v=7';
+import { TEMPLATE, FPS, frameInfo, totalFrames, slotNeeds } from './template.js?v=8';
+import { Renderer } from './render.js?v=8';
 
 // ---------- 소스 프레임 ----------
 function pingpong(t, start, dur) {
@@ -101,8 +101,39 @@ export function buildEditAudio(audio, cfg) {
     }
     chans.push(out);
   }
+  if (cfg.muffle) muffleIntro(chans, sr, cfg.introFrames);
   if (cfg.dropFx && cfg.introFrames >= 45) addZap(chans, sr, (cfg.introFrames + TEMPLATE.dropK) / FPS);
   return { sampleRate: sr, frames: n, chans };
+}
+
+// 참고 영상2: 드롭 전까지 "물먹은 소리" — 1차 로우패스(약 1.1kHz) + 전체 −1.7dB.
+// 드롭 직전(k −45)부터 첫 전환(k0)까지 필터가 열림 (측정: 4.7kHz 대역 손실 13→8→4→1→0dB)
+function muffleIntro(chans, sr, introFrames) {
+  const tOpen0 = (introFrames - 45) / FPS;
+  const tOpen1 = introFrames / FPS;
+  const fcLo = 1100;
+  const fcHi = 20000;
+  const gLo = Math.pow(10, -1.7 / 20);
+  const end = Math.min(chans[0].length, Math.ceil(tOpen1 * sr) + 1);
+  for (const ch of chans) {
+    let y = ch[0];
+    let a = 0;
+    let g = gLo;
+    for (let i = 0; i < end; i++) {
+      if ((i & 63) === 0) {
+        const t = i / sr;
+        const u = t <= tOpen0 ? 0 : Math.min(1, (t - tOpen0) / (tOpen1 - tOpen0));
+        const fc = fcLo * Math.pow(fcHi / fcLo, u);
+        a = 1 - Math.exp((-2 * Math.PI * fc) / sr);
+        g = gLo + (1 - gLo) * u;
+      }
+      y += a * (ch[i] - y);
+      // 필터가 완전히 열리는 순간에는 원래 소리로 자연스럽게 이어지도록 섞음
+      const t = i / sr;
+      const mix = t > tOpen1 - 0.05 ? (t - (tOpen1 - 0.05)) / 0.05 : 0;
+      ch[i] = (y * (1 - mix) + ch[i] * mix) * g;
+    }
+  }
 }
 
 // 참고 영상1 드롭 효과음 근사: 짧은 바람 소리 + 1.5kHz→280Hz로 떨어지는 톤
